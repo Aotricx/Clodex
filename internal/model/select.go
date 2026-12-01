@@ -32,10 +32,11 @@ var contextWindowMarker = regexp.MustCompile(`(?i)\[(?:1|2)m\]`)
 
 // Selection is one catalog-validated backend model choice.
 type Selection struct {
-	Model       catalog.Model
-	Effort      string
-	Fast        bool
-	ServiceTier string
+	Model        catalog.Model
+	Effort       string
+	Fast         bool
+	ServiceTier  string
+	effortPinned bool
 }
 
 // CanonicalID returns the fully explicit catalog ID represented by Selection.
@@ -48,6 +49,15 @@ func (s Selection) CanonicalID() string {
 		id += ":fast"
 	}
 	return id
+}
+
+// LauncherID keeps explicit effort pins while letting Claude Code send its own
+// effort for models selected without a suffix.
+func (s Selection) LauncherID() string {
+	if !s.effortPinned {
+		s.Effort = ""
+	}
+	return ClaudeCodeID(s.CanonicalID())
 }
 
 // ClaudeCarrierID mechanically wraps one canonical Clodex ID in a model name
@@ -145,7 +155,10 @@ func ResolveWithEffort(cat catalog.Catalog, requestedID, defaultID, requestEffor
 	}
 
 	effectiveFast := requested.fast || fallback && configured.fast
-	selection := Selection{Model: selectedModel, Effort: effort, Fast: effectiveFast}
+	selection := Selection{
+		Model: selectedModel, Effort: effort, Fast: effectiveFast,
+		effortPinned: requested.effort != "" || fallback && configured.effort != "",
+	}
 	if selection.Fast {
 		if err := validateFast(selectedModel); err != nil {
 			return Selection{}, fmt.Errorf("model %q: %w", selectedModel.Slug, err)

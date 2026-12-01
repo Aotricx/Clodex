@@ -22,7 +22,9 @@ Claude Code's auto-compaction window from the active value.
 All three accept text, images, function tools, parallel tool calls, and requests using
 Responses Lite. Clodex uses full Responses for parallel tool requests. It sends
 `service_tier: "priority"` when the model ID ends in `:fast` and maps `ultra` to upstream
-`max`. Codex CLI's automatic delegation remains specific to that harness.
+`max`. Codex CLI's automatic delegation remains specific to that harness. Direct requests on
+both transport modes completed with `service_tier: "default"` in the response, including
+requests for priority on the account tested. Those probes verified request acceptance.
 
 A live Clodex run verified buffered replies on all 12 bare slugs. For each of the three new
 models, it also verified all 13 effort and speed variants, streaming end-to-end, a forced
@@ -30,6 +32,10 @@ function call followed by its result, two parallel calls, token counting, and a 
 two-color PNG. Both GPT-6.2 models returned a correct answer and a signed thinking block
 on the reasoning prompt. GPT-6.1 Terra returned signed thinking and missed the arithmetic
 answer on the prompts used.
+
+Claude Code 2.1.329 completed a Read-tool round trip on all seven GPT-6 slugs in two or
+three turns per model. The live tests used one account and did not send a prompt longer
+than 272,000 tokens. The larger advertised window was checked in the launcher configuration.
 
 ## Earlier pins and verification
 

@@ -279,6 +279,7 @@ func TestRunUsesCatalogFallbackContextForConfiguredAndUnknownModels(t *testing.T
 		wantErr     string
 	}{
 		{name: "known override", args: []string{"--model", "gpt-small:low"}, wantModel: "gpt-small:low", wantSmall: "gpt-small:low", wantContext: "128000"},
+		{name: "bare override allows Claude effort", args: []string{"--model", "gpt-small", "--", "--effort", "high"}, wantModel: "gpt-small", wantSmall: "gpt-small:low", wantContext: "128000"},
 		{name: "unknown aliases fallback", args: []string{"--model", "claude-haiku-4:xhigh", "--small-fast-model", "claude-haiku-4"}, wantModel: "gpt-main:xhigh", wantSmall: "gpt-small:low", wantContext: "272000"},
 		{name: "unknown requested model", args: []string{"--model", "future-model:xhigh"}, wantErr: "not present in catalog"},
 		{name: "invalid known effort", args: []string{"--model", "gpt-small:ultra"}, wantErr: "does not support effort"},
@@ -658,7 +659,7 @@ func TestRunUsesShippingModelDefaults(t *testing.T) {
 		t.Fatalf("Run() error = %v", err)
 	}
 	assertEnv(t, command.Env, map[string]string{
-		"ANTHROPIC_MODEL":                 "gpt-6.2-sol:medium[1m]",
+		"ANTHROPIC_MODEL":                 "gpt-6.2-sol[1m]",
 		"ANTHROPIC_SMALL_FAST_MODEL":      "gpt-6-luna:low[1m]",
 		"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "500000",
 	})
@@ -695,8 +696,8 @@ func TestRunUsesAvailableModelOnlyForImplicitDefaults(t *testing.T) {
 				t.Fatalf("Run: %v", err)
 			}
 			assertEnv(t, command.Env, map[string]string{
-				"ANTHROPIC_MODEL":            "gpt-main:medium[1m]",
-				"ANTHROPIC_SMALL_FAST_MODEL": "gpt-main:medium[1m]",
+				"ANTHROPIC_MODEL":            "gpt-main[1m]",
+				"ANTHROPIC_SMALL_FAST_MODEL": "gpt-main[1m]",
 			})
 		})
 	}

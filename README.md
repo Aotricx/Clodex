@@ -183,8 +183,10 @@ Each fallback model offers `:fast`. These models also advertise an 872,000-token
 context window. Clodex uses the active context window in the table for Claude Code's
 auto-compaction setting.
 
-GPT-6.2 Sol is the default. GPT-6.2 Astra handles more demanding work and GPT-6.1 Terra is
-optimized for visual tasks and computer use. Live discovery required at least Codex `0.166.0`
+GPT-6.2 Sol is the built-in default. If the live catalog omits a built-in model, Clodex
+selects its highest-priority visible model. An explicitly configured model must appear in
+the catalog. GPT-6.2 Astra handles more demanding work and GPT-6.1 Terra is optimized for
+visual tasks and computer use. Live discovery required at least Codex `0.166.0`
 for the GPT-6.2 models and `0.159.0` for Terra. Clodex advertises `0.172.0` for discovery and
 inference. The catalog reflects Codex subscription capabilities, which can differ from the
 public API. [GPT-6 verification](docs/GPT6.md)
@@ -197,7 +199,7 @@ curl -s http://127.0.0.1:8484/v1/models | jq -r '.data[].id'
 ```
 
 `clodex claude` sets `ANTHROPIC_MODEL` to a canonical GPT id plus `[1m]` (for example
-`gpt-6.2-sol:medium[1m]`). Current Claude Code strips that marker itself. `/v1/models` still
+`gpt-6.2-sol[1m]`). Current Claude Code strips that marker itself. `/v1/models` still
 lists reversible `anthropic-clodex-…[1m]` twins so older pickers keep working, and the proxy
 unwraps either form back to a catalog GPT id — a shim, not an alias policy or a context expansion.
 
@@ -206,7 +208,7 @@ unwraps either form back to a catalog GPT id — a shim, not an alias policy or 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `CLODEX_PORT` | `8484` | Loopback listen port |
-| `CLODEX_MODEL` | `gpt-6.2-sol:medium` | Main model |
+| `CLODEX_MODEL` | `gpt-6.2-sol` | Main model, with medium effort by default |
 | `CLODEX_SMALL_FAST_MODEL` | `gpt-6-luna:low` | Small/fast model |
 | `CLODEX_DEBUG_WIRE` | `false` | Wire dumps are failure-triggered and redacted, written under `~/.clodex/wire`; `true` (or `--debug-wire`) records **every** request/response pair |
 | `CLODEX_EMPTY_RETRIES` | `10` | Retries for an empty upstream completion |
