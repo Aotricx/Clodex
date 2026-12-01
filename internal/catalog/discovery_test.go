@@ -204,20 +204,22 @@ func TestDiscoveryFetchForcesExactlyOneRefreshOn401(t *testing.T) {
 
 func TestManagerResolutionOrderAndHonestTelemetry(t *testing.T) {
 	now := time.Date(2026, 7, 21, 18, 0, 0, 0, time.UTC)
-	t.Run("fresh matching cache wins without network or auth", func(t *testing.T) {
+	t.Run("fresh scoped cache wins without network", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "models.json")
+		manager, calls, closeServer := liveManager(t, now, path, http.StatusServiceUnavailable, `{"detail":"offline"}`)
+		defer closeServer()
 		cached := validCatalog()
+		cached.CacheScope = manager.cacheScope()
 		cached.FetchedAt = now.Add(-time.Minute)
 		cached.Models[0].Slug = "fresh-cache"
 		if err := Save(path, cached); err != nil {
 			t.Fatal(err)
 		}
-		manager := &Manager{CachePath: path, Discovery: &DiscoveryClient{}, Now: func() time.Time { return now }}
 		got, err := manager.Resolve(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.Source != SourceCache || got.Age != time.Minute || got.Catalog.Models[0].Slug != "fresh-cache" || got.LiveError != nil || got.CacheError != nil {
+		if got.Source != SourceCache || got.Age != time.Minute || got.Catalog.Models[0].Slug != "fresh-cache" || calls.Load() != 0 || got.LiveError != nil || got.CacheError != nil {
 			t.Fatalf("resolution = %#v", got)
 		}
 	})
@@ -245,16 +247,17 @@ func TestManagerResolutionOrderAndHonestTelemetry(t *testing.T) {
 		}
 	})
 
-	t.Run("live failure uses valid stale cache and reports failure", func(t *testing.T) {
+	t.Run("live failure uses a valid scoped stale cache and reports failure", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "models.json")
+		manager, calls, closeServer := liveManager(t, now, path, http.StatusServiceUnavailable, `{"detail":"offline"}`)
+		defer closeServer()
 		cached := validCatalog()
+		cached.CacheScope = manager.cacheScope()
 		cached.FetchedAt = now.Add(-time.Hour)
 		cached.Models[0].Slug = "stale-cache"
 		if err := Save(path, cached); err != nil {
 			t.Fatal(err)
 		}
-		manager, calls, closeServer := liveManager(t, now, path, http.StatusServiceUnavailable, `{"detail":"offline"}`)
-		defer closeServer()
 		got, err := manager.Resolve(context.Background())
 		if err != nil || got.Source != SourceCache || got.Age != time.Hour || got.Catalog.Models[0].Slug != "stale-cache" || got.LiveError == nil || got.CacheError != nil {
 			t.Fatalf("Resolve() = %#v, %v", got, err)
@@ -277,17 +280,18 @@ func TestManagerResolutionOrderAndHonestTelemetry(t *testing.T) {
 		}
 	})
 
-	t.Run("identity-mismatched valid cache is used when live fails", func(t *testing.T) {
+	t.Run("older client version with matching scope is used when live fails", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "models.json")
+		manager, calls, closeServer := liveManager(t, now, path, http.StatusServiceUnavailable, `{"detail":"offline"}`)
+		defer closeServer()
 		cached := validCatalog()
+		cached.CacheScope = manager.cacheScope()
 		cached.ClientVersion = "0.150.0"
 		cached.FetchedAt = now.Add(-time.Hour)
 		cached.Models[0].Slug = "stale-mismatch"
 		if err := Save(path, cached); err != nil {
 			t.Fatal(err)
 		}
-		manager, calls, closeServer := liveManager(t, now, path, http.StatusServiceUnavailable, `{"detail":"offline"}`)
-		defer closeServer()
 		got, err := manager.Resolve(context.Background())
 		if err != nil || got.Source != SourceCache || got.Age != time.Hour || got.Catalog.Models[0].Slug != "stale-mismatch" || got.LiveError == nil || got.CacheError != nil {
 			t.Fatalf("Resolve() = %#v, %v", got, err)
@@ -297,7 +301,7 @@ func TestManagerResolutionOrderAndHonestTelemetry(t *testing.T) {
 		}
 	})
 
-	t.Run("imported Codex CLI cache without backend is used when live fails", func(t *testing.T) {
+	t.Run("imported Codex CLI cache is ignored when live fails", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "models.json")
 		imported := `{
 			"fetched_at":"2026-07-21T17:00:00Z",
@@ -321,7 +325,7 @@ func TestManagerResolutionOrderAndHonestTelemetry(t *testing.T) {
 		manager, calls, closeServer := liveManager(t, now, path, http.StatusServiceUnavailable, `{"detail":"offline"}`)
 		defer closeServer()
 		got, err := manager.Resolve(context.Background())
-		if err != nil || got.Source != SourceCache || got.Age != time.Hour || got.Catalog.Models[0].Slug != "codex-150-cache" || got.Catalog.ClientVersion != "0.150.0" || got.Catalog.Backend != "" || got.LiveError == nil || got.CacheError != nil {
+		if err != nil || got.Source != SourceFallback || got.LiveError == nil || got.CacheError != nil {
 			t.Fatalf("Resolve() = %#v, %v", got, err)
 		}
 		if calls.Load() != 1 {
@@ -531,4 +535,124 @@ func liveModelsJSON(slug string) string {
 		"supports_parallel_tool_calls":true,"supports_image_detail_original":true,
 		"input_modalities":["text","image"],"use_responses_lite":false
 	}]}`, slug)
+}
+
+func TestManagerScopesCatalogToAccountAcrossCredentialRotation(t *testing.T) {
+	now := time.Date(2026, 7, 21, 18, 0, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "models.json")
+	manager, calls, closeServer := liveManager(t, now, path, http.StatusOK, liveModelsJSON("remote"))
+	defer closeServer()
+	store := manager.Discovery.Auth.Store
+
+	writeCredentials := func(account, user, plan, generation string) {
+		t.Helper()
+		claims := map[string]any{
+			"chatgpt_account_id": account, "chatgpt_user_id": user, "chatgpt_plan_type": plan,
+			"exp": now.Add(time.Hour).Unix(), "generation": generation,
+		}
+		token := discoveryJWT(t, claims)
+		if _, err := store.SaveLogin(oauth.TokenSet{
+			IDToken: token, AccessToken: token, RefreshToken: "synthetic-refresh-" + generation, AccountID: account,
+		}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(source Source, wantCalls int64) Resolution {
+		t.Helper()
+		got, err := manager.Resolve(t.Context())
+		if err != nil || got.Source != source || calls.Load() != wantCalls {
+			t.Fatalf("source=%q want=%q calls=%d want=%d err=%v", got.Source, source, calls.Load(), wantCalls, err)
+		}
+		return got
+	}
+
+	writeCredentials("workspace-first", "member-first", "plus", "old")
+	first := check(SourceLive, 1).Catalog.CacheScope
+	if first == "" {
+		t.Fatal("saved catalog lacks cache scope")
+	}
+	onDisk, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []string{"workspace-first", "member-first", "plus", "synthetic-refresh-old", "eyJ"} {
+		if strings.Contains(string(onDisk), private) {
+			t.Fatalf("cache contains synthetic private auth value %q", private)
+		}
+	}
+	writeCredentials("workspace-first", "member-first", "plus", "rotated")
+	if got := check(SourceCache, 1).Catalog.CacheScope; got != first {
+		t.Fatal("token refresh changed the workspace, member, and plan scope")
+	}
+	writeCredentials("workspace-first", "member-second", "plus", "new-user")
+	if got := check(SourceLive, 2).Catalog.CacheScope; got == first {
+		t.Fatal("same-workspace user switch accepted old scope")
+	}
+	writeCredentials("workspace-second", "member-second", "plus", "new-workspace")
+	second := check(SourceLive, 3).Catalog.CacheScope
+	writeCredentials("workspace-second", "member-second", "pro", "new-plan")
+	if got := check(SourceLive, 4).Catalog.CacheScope; got == second {
+		t.Fatal("plan switch accepted old scope")
+	}
+
+	if err := os.Remove(store.Path); err != nil {
+		t.Fatal(err)
+	}
+	check(SourceFallback, 4)
+}
+
+func TestManagerRejectsCatalogWhenAccountChangesDuringDiscovery(t *testing.T) {
+	now := time.Date(2026, 7, 21, 18, 0, 0, 0, time.UTC)
+	old, _ := discoveryAuth(t, now, "account-first", nil)
+	fresh, _ := discoveryAuth(t, now, "account-second", nil)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		account := req.Header.Get("ChatGPT-Account-ID")
+		if account == "account-first" {
+			close(entered)
+			<-release
+		}
+		io.WriteString(w, liveModelsJSON("model-"+account))
+	}))
+	t.Cleanup(func() {
+		releaseOnce.Do(func() { close(release) })
+		backend.Close()
+	})
+	manager := &Manager{
+		CachePath: filepath.Join(t.TempDir(), "models.json"),
+		Discovery: &DiscoveryClient{Auth: old, HTTPClient: backend.Client(), Endpoint: backend.URL + "/models", Now: func() time.Time { return now }},
+		Now:       func() time.Time { return now },
+	}
+	results := make(chan Resolution, 1)
+	go func() {
+		got, _ := manager.Resolve(t.Context())
+		results <- got
+	}()
+	<-entered
+	replacement, err := fresh.Store.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Store.UpdateAtomically(func(f *auth.File) error {
+		f.Tokens = replacement.Tokens
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	afterSwitch, err := manager.Resolve(ctx)
+	if err != nil || afterSwitch.Source != SourceLive || afterSwitch.Catalog.Models[0].Slug != "model-account-second" {
+		t.Fatalf("current account coalesced with previous account: source=%q err=%v", afterSwitch.Source, err)
+	}
+	releaseOnce.Do(func() { close(release) })
+	previous := <-results
+	if previous.Source != SourceFallback || previous.LiveError == nil {
+		t.Fatalf("previous account served stale catalog: source=%q err=%v", previous.Source, previous.LiveError)
+	}
+	if after, err := manager.Resolve(t.Context()); err != nil || after.Source != SourceCache || after.Catalog.Models[0].Slug != "model-account-second" {
+		t.Fatalf("previous account changed current cache: source=%q err=%v", after.Source, err)
+	}
 }

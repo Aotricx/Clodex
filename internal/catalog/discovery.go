@@ -86,12 +86,14 @@ func (c *DiscoveryClient) Fetch(ctx context.Context) (Catalog, error) {
 		return Catalog{}, err
 	}
 
+	var scope string
 	response, err := c.Auth.Do(ctx, func(attemptContext context.Context, credentials auth.Credentials) (*http.Response, error) {
 		request, requestErr := http.NewRequestWithContext(attemptContext, http.MethodGet, endpoint.String(), nil)
 		if requestErr != nil {
 			return nil, fmt.Errorf("discover Codex models: create request: %w", requestErr)
 		}
 		setDiscoveryHeaders(request, credentials)
+		scope = credentials.CatalogScope()
 		return c.httpClient().Do(request)
 	})
 	if err != nil {
@@ -124,6 +126,7 @@ func (c *DiscoveryClient) Fetch(ctx context.Context) (Catalog, error) {
 	if err != nil {
 		return Catalog{}, err
 	}
+	catalog.CacheScope = scope
 	return catalog, nil
 }
 
@@ -262,6 +265,7 @@ type Resolution struct {
 }
 
 type discoveryFlight struct {
+	scope  string
 	done   chan struct{}
 	result Resolution
 	err    error
@@ -295,13 +299,14 @@ func (m *Manager) Resolve(ctx context.Context) (Resolution, error) {
 		return Resolution{}, errors.New("resolve Codex catalog: cache path is required")
 	}
 	now := m.now()
-	cached, cacheErr := m.loadMatchingCache()
+	scope := m.cacheScope()
+	cached, cacheErr := m.loadMatchingCache(scope)
 	if cacheErr == nil && cached != nil && cached.Fresh(now, m.ttl(), ClientVersion, BackendURL) {
 		return detachedResolution(Resolution{Catalog: *cached, Source: SourceCache, Age: cached.Age(now)}), nil
 	}
 
 	m.mu.Lock()
-	if flight := m.flight; flight != nil {
+	if flight := m.flight; flight != nil && flight.scope == scope {
 		m.mu.Unlock()
 		select {
 		case <-ctx.Done():
@@ -310,7 +315,7 @@ func (m *Manager) Resolve(ctx context.Context) (Resolution, error) {
 			return detachedResolution(flight.result), flight.err
 		}
 	}
-	flight := &discoveryFlight{done: make(chan struct{})}
+	flight := &discoveryFlight{scope: scope, done: make(chan struct{})}
 	m.flight = flight
 	m.mu.Unlock()
 
@@ -336,14 +341,20 @@ func (m *Manager) resolveSlow(ctx context.Context, cached *Catalog, cacheErr err
 	} else {
 		live, liveErr = m.Discovery.Fetch(ctx)
 	}
+	currentScope := m.cacheScope()
+	if liveErr == nil && live.CacheScope != currentScope {
+		liveErr = errors.New("resolve Codex catalog: credentials changed during discovery")
+	}
 	if liveErr == nil {
-		if err := Save(m.CachePath, live); err != nil {
-			cacheErr = errors.Join(cacheErr, fmt.Errorf("resolve Codex catalog: save live cache: %w", err))
+		if currentScope != "" {
+			if err := Save(m.CachePath, live); err != nil {
+				cacheErr = errors.Join(cacheErr, fmt.Errorf("resolve Codex catalog: save live cache: %w", err))
+			}
 		}
 		return Resolution{Catalog: live, Source: SourceLive, Age: live.Age(now), CacheError: cacheErr}, nil
 	}
 
-	if cached != nil {
+	if cached != nil && cached.CacheScope == currentScope {
 		return Resolution{
 			Catalog:    *cached,
 			Source:     SourceCache,
@@ -365,7 +376,17 @@ func (m *Manager) resolveSlow(ctx context.Context, cached *Catalog, cacheErr err
 	}, nil
 }
 
-func (m *Manager) loadMatchingCache() (*Catalog, error) {
+func (m *Manager) cacheScope() string {
+	if m.Discovery == nil || m.Discovery.Auth == nil {
+		return ""
+	}
+	return m.Discovery.Auth.Store.CatalogScope()
+}
+
+func (m *Manager) loadMatchingCache(scope string) (*Catalog, error) {
+	if scope == "" {
+		return nil, nil
+	}
 	catalog, err := LoadFile(m.CachePath, SourceCache)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -373,9 +394,11 @@ func (m *Manager) loadMatchingCache() (*Catalog, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve Codex catalog: load cache: %w", err)
 	}
-	// Identity is only a freshness gate. A parseable, validated cache with a
-	// mismatched client_version or backend is still preferred over embedded
-	// fallback when live discovery fails.
+	if catalog.CacheScope != scope || catalog.Backend != BackendURL {
+		return nil, nil
+	}
+	// Version-mismatched catalogs are only eligible as stale fallbacks after
+	// live discovery fails. The account and backend must always match.
 	return &catalog, nil
 }
 

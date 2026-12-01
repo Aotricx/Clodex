@@ -85,6 +85,7 @@ type Catalog struct {
 	ETag          string
 	ClientVersion string
 	Backend       string
+	CacheScope    string
 	Source        Source
 }
 
@@ -96,6 +97,7 @@ type envelope struct {
 	ETag          string            `json:"etag,omitempty"`
 	ClientVersion string            `json:"client_version,omitempty"`
 	Backend       string            `json:"backend,omitempty"`
+	CacheScope    string            `json:"cache_scope,omitempty"`
 	Models        []json.RawMessage `json:"models"`
 }
 
@@ -104,6 +106,7 @@ type cacheEnvelope struct {
 	ETag          string    `json:"etag,omitempty"`
 	ClientVersion string    `json:"client_version"`
 	Backend       string    `json:"backend"`
+	CacheScope    string    `json:"cache_scope,omitempty"`
 	Models        []Model   `json:"models"`
 }
 
@@ -165,6 +168,7 @@ func Parse(data []byte, source Source) (Catalog, error) {
 		ETag:          wire.ETag,
 		ClientVersion: wire.ClientVersion,
 		Backend:       wire.Backend,
+		CacheScope:    wire.CacheScope,
 		Source:        source,
 	}
 	for i, raw := range wire.Models {
@@ -273,6 +277,7 @@ func Save(path string, catalog Catalog) error {
 		ETag:          catalog.ETag,
 		ClientVersion: catalog.ClientVersion,
 		Backend:       backend,
+		CacheScope:    catalog.CacheScope,
 		Models:        catalog.Models,
 	}
 	data, err := json.MarshalIndent(wire, "", "  ")

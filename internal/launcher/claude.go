@@ -234,8 +234,8 @@ func Run(ctx context.Context, args []string, options Options) error {
 	claudeEnvironment := replaceEnvironment(baseEnvironment, map[string]string{
 		"ANTHROPIC_BASE_URL":              baseURL,
 		"ANTHROPIC_AUTH_TOKEN":            DummyAuthToken,
-		"ANTHROPIC_MODEL":                 model.ClaudeCodeID(mainSelection.CanonicalID()),
-		"ANTHROPIC_SMALL_FAST_MODEL":      model.ClaudeCodeID(smallSelection.CanonicalID()),
+		"ANTHROPIC_MODEL":                 mainSelection.LauncherID(),
+		"ANTHROPIC_SMALL_FAST_MODEL":      smallSelection.LauncherID(),
 		"CLAUDE_CODE_AUTO_COMPACT_WINDOW": contextWindow,
 	})
 

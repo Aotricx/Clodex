@@ -263,28 +263,32 @@ func TestClaudeCodeGPT6E2E(t *testing.T) {
 	if err != nil || port < 1 || port > 65535 {
 		t.Fatal("CLODEX_E2E_PORT must be a valid port")
 	}
-	for _, model := range []string{
-		"gpt-6.2-sol:medium", "gpt-6.2-astra:low", "gpt-6.1-terra:low",
-		"gpt-6.1-sol:medium", "gpt-6-sol:medium", "gpt-6-astra:medium", "gpt-6-luna:medium",
+	for _, variant := range []struct{ model, effort string }{
+		{"gpt-6.2-sol", "high"}, {"gpt-6.2-astra:low", ""}, {"gpt-6.1-terra:low", ""},
+		{"gpt-6.1-sol:medium", ""}, {"gpt-6-sol:medium", ""}, {"gpt-6-astra:medium", ""}, {"gpt-6-luna:medium", ""},
 	} {
-		t.Run(model, func(t *testing.T) {
+		t.Run(variant.model, func(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "marker.txt")
 			const marker = "CLODEX_GPT6_TOOL_ROUND_TRIP_OK"
 			if err := os.WriteFile(path, []byte(marker+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			facts := runClodexClaude(t, binary, port, model, dir, []string{
+			args := []string{
 				"--print", "Use Read to read " + path + ". Reply with exactly its contents.",
 				"--output-format", "stream-json", "--verbose", "--include-partial-messages",
 				"--tools", "Read", "--allowedTools", "Read", "--strict-mcp-config", "--setting-sources", "",
 				"--no-session-persistence", "--system-prompt", "Follow the task exactly. Use the Read tool.",
-			})
+			}
+			if variant.effort != "" {
+				args = append(args, "--effort", variant.effort)
+			}
+			facts := runClodexClaude(t, binary, port, variant.model, dir, args)
 			if !facts.Success || strings.TrimSpace(facts.Result) != marker || !contains(facts.ToolNames, "Read") || facts.NumTurns < 2 || facts.PermissionDenials != 0 {
-				t.Fatalf("%s facts = %#v", model, facts)
+				t.Fatalf("%s facts = %#v", variant.model, facts)
 			}
 			assertSaneUsage(t, facts)
-			t.Logf("%s result=%q turns=%d tools=%v usage=%d/%d", model, facts.Result, facts.NumTurns, facts.ToolNames, facts.InputTokens, facts.OutputTokens)
+			t.Logf("%s result=%q turns=%d tools=%v usage=%d/%d", variant.model, facts.Result, facts.NumTurns, facts.ToolNames, facts.InputTokens, facts.OutputTokens)
 		})
 	}
 }
