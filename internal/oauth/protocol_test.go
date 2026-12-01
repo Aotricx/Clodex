@@ -230,6 +230,17 @@ func TestStartDeviceRejectsNonPositiveInterval(t *testing.T) {
 	}
 }
 
+func TestStartDeviceRejectsIntervalOutsideDurationRange(t *testing.T) {
+	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"device_auth_id":"test","user_code":"test","interval":"18446744073709551615"}`)
+	}))
+	defer issuer.Close()
+	c := Client{Issuer: issuer.URL, HTTPClient: issuer.Client()}
+	if _, err := c.StartDevice(t.Context()); err == nil {
+		t.Fatal("StartDevice accepted an interval that overflows time.Duration")
+	}
+}
+
 func TestPollDevicePendingThenExchangesCode(t *testing.T) {
 	var mu sync.Mutex
 	polls := 0
@@ -314,7 +325,7 @@ func TestPollDeviceExpiresAt15Minutes(t *testing.T) {
 		Sleep: func(_ context.Context, d time.Duration) error { now = now.Add(d); return nil },
 	}
 	_, err := c.PollDevice(context.Background(), DeviceCode{DeviceAuthID: "id", UserCode: "code", Interval: 10 * time.Minute})
-	if err == nil || !strings.Contains(err.Error(), "15 minutes") {
+	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("error = %v", err)
 	}
 	if polls != 2 {
@@ -336,6 +347,33 @@ func TestPollDeviceCancellation(t *testing.T) {
 	_, err := c.PollDevice(ctx, DeviceCode{DeviceAuthID: "id", UserCode: "code", Interval: time.Second})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestPollDeviceAppliesTimeoutToInFlightRequest(t *testing.T) {
+	transport := deviceDeadlineTransport{t: t}
+	c := Client{HTTPClient: &http.Client{Transport: transport}, DeviceTimeout: 20 * time.Millisecond}
+	_, err := c.PollDevice(t.Context(), DeviceCode{DeviceAuthID: "id", UserCode: "code", Interval: time.Second})
+	if err == nil || !strings.Contains(err.Error(), "device auth timed out") {
+		t.Fatalf("PollDevice error = %v, want device auth timeout", err)
+	}
+}
+
+type deviceDeadlineTransport struct{ t *testing.T }
+
+func (transport deviceDeadlineTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if _, ok := req.Context().Deadline(); !ok {
+		transport.t.Error("in-flight poll request has no deadline")
+		return nil, errors.New("missing device timeout")
+	}
+	<-req.Context().Done()
+	return nil, req.Context().Err()
+}
+
+func TestDecodeJSONRejectsOversizedResponse(t *testing.T) {
+	var out any
+	if err := decodeJSON(strings.NewReader("{}"+strings.Repeat(" ", 1<<20)), &out); err == nil {
+		t.Fatal("decodeJSON accepted an oversized response after its valid JSON prefix")
 	}
 }
 

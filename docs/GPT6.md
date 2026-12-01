@@ -1,5 +1,38 @@
 # GPT-6 verification
 
+## Codex 0.172.0
+
+Authenticated discovery on 2026-12-01 returned 12 models and 160 canonical model IDs after
+effort and speed suffix expansion. GPT-6.2 Sol and Astra first appeared in probes advertising
+`0.166.0`. GPT-6.1 Terra appeared at `0.159.0`. GPT-5.5 was absent. Clodex uses the same version
+for discovery and inference. [Codex 0.172.0 release](https://github.com/openai/codex/releases/tag/rust-v0.172.0)
+
+The embedded fallback keeps the catalog's model metadata in response order. The model allowlist
+omits account information, model instructions, and unknown fields. GPT-6.2 Sol and GPT-6.1 Terra
+advertise 500,000 active tokens, as does GPT-6.1 Sol in the refreshed catalog. GPT-6.2 Astra
+advertises 272,000 active tokens. All 12 advertise 872,000 as the maximum. The launcher sets
+Claude Code's auto-compaction window from the active value.
+
+| New slug | Default effort | Advertised efforts | Fast tier |
+| --- | --- | --- | --- |
+| `gpt-6.2-sol` | medium | low, medium, high, xhigh, max, ultra | 2× speed, increased usage |
+| `gpt-6.2-astra` | low | low, medium, high, xhigh, max, ultra | 2× speed, increased usage |
+| `gpt-6.1-terra` | low | low, medium, high, xhigh, max, ultra | 1.5× speed |
+
+All three accept text, images, function tools, parallel tool calls, and requests using
+Responses Lite. Clodex uses full Responses for parallel tool requests. It sends
+`service_tier: "priority"` when the model ID ends in `:fast` and maps `ultra` to upstream
+`max`. Codex CLI's automatic delegation remains specific to that harness.
+
+A live Clodex run verified buffered replies on all 12 bare slugs. For each of the three new
+models, it also verified all 13 effort and speed variants, streaming end-to-end, a forced
+function call followed by its result, two parallel calls, token counting, and a synthetic
+two-color PNG. Both GPT-6.2 models returned a correct answer and a signed thinking block
+on the reasoning prompt. GPT-6.1 Terra returned signed thinking and missed the arithmetic
+answer on the prompts used.
+
+## Earlier pins and verification
+
 Astra verified on 2026-09-12 and re-verified on 2026-09-13 on the 0.154.0 pin.
 Sol and Luna added, and every catalog model re-verified, on 2026-09-28 with
 Go 1.27.0 and 1.26.5, macOS ARM64, Codex CLI 0.156.1, and Claude Code 2.1.281.
@@ -28,7 +61,7 @@ On the 0.154.0 pin a request for `gpt-6-sol` failed with `requested model
 "gpt-6-sol" is not present in catalog`. Updating discovery alone is not enough:
 a Responses request advertising an older version than a model's minimum is
 rejected with HTTP 400 (observed for Astra at 0.144.6). Both discovery and
-transport therefore advertise 0.160.1, the current stable Codex CLI release. The
+transport therefore advertise 0.160.1, that release's stable Codex CLI version. The
 0.159.0 and 0.160.1 catalogs are identical.
 
 The existing Responses translation and the historical 0.144.6 fixtures remain

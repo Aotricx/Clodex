@@ -72,18 +72,16 @@ func ProbeHealth(ctx context.Context, target string) (Health, error) {
 		return Health{}, fmt.Errorf("%w at %s: HTTP %d", ErrForeignListener, target, response.StatusCode)
 	}
 
-	limited := io.LimitReader(response.Body, maxHealthResponseBytes+1)
-	decoder := json.NewDecoder(limited)
-	var health Health
-	if err := decoder.Decode(&health); err != nil {
-		return Health{}, fmt.Errorf("%w at %s: invalid health JSON: %v", ErrForeignListener, target, err)
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxHealthResponseBytes+1))
+	if err != nil {
+		return Health{}, fmt.Errorf("%w at %s: read health response: %v", ErrForeignListener, target, err)
 	}
-	var trailing json.RawMessage
-	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		if err == nil {
-			return Health{}, fmt.Errorf("%w at %s: trailing health JSON", ErrForeignListener, target)
-		}
-		return Health{}, fmt.Errorf("%w at %s: invalid trailing health data: %v", ErrForeignListener, target, err)
+	if len(body) > maxHealthResponseBytes {
+		return Health{}, fmt.Errorf("%w at %s: oversized health response", ErrForeignListener, target)
+	}
+	var health Health
+	if err := json.Unmarshal(body, &health); err != nil {
+		return Health{}, fmt.Errorf("%w at %s: invalid health JSON: %v", ErrForeignListener, target, err)
 	}
 	if err := validateHealth(target, health); err != nil {
 		return Health{}, err
@@ -122,13 +120,12 @@ func ensureProxy(ctx context.Context, healthURL string, environment []string, op
 	if strings.TrimSpace(executable) == "" {
 		return errors.New("run Claude Code: current executable lookup returned an empty path")
 	}
+	// exec.Cmd connects nil streams to the null device. A launcher-owned pipe
+	// would close on exit and leave the reusable proxy writing to a dead pipe.
 	process, err := dependencies.Spawn(context.Background(), Command{
 		Path:               executable,
 		Args:               []string{"serve", "--port", strconv.Itoa(options.Port)},
 		Env:                append([]string(nil), environment...),
-		Stdin:              io.NopCloser(strings.NewReader("")),
-		Stdout:             io.Discard,
-		Stderr:             io.Discard,
 		DetachProcessGroup: true,
 	})
 	if err != nil {
@@ -146,13 +143,22 @@ func ensureProxy(ctx context.Context, healthURL string, environment []string, op
 }
 
 func waitForProxy(ctx context.Context, healthURL string, process Process, exited <-chan error, options Options, probe ProbeFunc) error {
-	deadline := time.NewTimer(options.ReadyTimeout)
-	defer deadline.Stop()
+	readyCtx, cancel := context.WithTimeout(ctx, options.ReadyTimeout)
+	defer cancel()
 	ticker := time.NewTicker(options.ProbeInterval)
 	defer ticker.Stop()
+	timeoutError := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return fmt.Errorf("run Claude Code: proxy did not become healthy within %s", options.ReadyTimeout)
+	}
 
 	for {
-		err := probeOnce(ctx, healthURL, probe)
+		err := probeOnce(readyCtx, healthURL, probe)
+		if readyCtx.Err() != nil {
+			return errors.Join(timeoutError(), stopFailedProxy(process, exited))
+		}
 		if err == nil {
 			return nil
 		}
@@ -162,11 +168,13 @@ func waitForProxy(ctx context.Context, healthURL string, process Process, exited
 		}
 
 		select {
-		case <-ctx.Done():
-			cleanupErr := stopFailedProxy(process, exited)
-			return errors.Join(ctx.Err(), cleanupErr)
+		case <-readyCtx.Done():
+			return errors.Join(timeoutError(), stopFailedProxy(process, exited))
 		case waitErr := <-exited:
-			probeErr := probeOnce(ctx, healthURL, probe)
+			probeErr := probeOnce(readyCtx, healthURL, probe)
+			if readyCtx.Err() != nil {
+				return timeoutError()
+			}
 			if probeErr == nil {
 				return nil
 			}
@@ -177,9 +185,6 @@ func waitForProxy(ctx context.Context, healthURL string, process Process, exited
 				return errors.New("run Claude Code: proxy exited before becoming healthy")
 			}
 			return fmt.Errorf("run Claude Code: proxy exited before becoming healthy: %w", waitErr)
-		case <-deadline.C:
-			cleanupErr := stopFailedProxy(process, exited)
-			return errors.Join(fmt.Errorf("run Claude Code: proxy did not become healthy within %s", options.ReadyTimeout), cleanupErr)
 		case <-ticker.C:
 		}
 	}

@@ -15,6 +15,7 @@ var knownRequestFields = map[string]struct{}{
 	"model": {}, "max_tokens": {}, "messages": {}, "system": {}, "tools": {},
 	"tool_choice": {}, "thinking": {}, "stop_sequences": {}, "temperature": {},
 	"top_p": {}, "stream": {}, "metadata": {}, "cache_control": {},
+	"output_config": {},
 }
 
 // DecodeRequest decodes and validates one Anthropic Messages request. Unknown
@@ -109,6 +110,11 @@ func decodeRequest(r io.Reader, requireMaxTokens bool) (*MessageRequest, error) 
 	}
 	if thinkingRaw, present := object["thinking"]; present {
 		if req.Thinking, err = decodeThinkingConfig(thinkingRaw); err != nil {
+			return nil, err
+		}
+	}
+	if outputRaw, present := object["output_config"]; present && !isNull(outputRaw) {
+		if req.OutputConfig, err = decodeOutputConfig(outputRaw); err != nil {
 			return nil, err
 		}
 	}
@@ -493,6 +499,11 @@ func decodeTools(raw json.RawMessage) ([]Tool, error) {
 			return nil, err
 		}
 		tool.InputSchema = cloneRaw(schema)
+		if strict, present := object["strict"]; present && !isNull(strict) {
+			if json.Unmarshal(strict, &tool.Strict) != nil {
+				return nil, invalidRequest("%s.strict must be a boolean", path)
+			}
+		}
 		tool.CacheControl, err = optionalCacheControl(object, "cache_control", path+".cache_control")
 		if err != nil {
 			return nil, err
@@ -558,6 +569,48 @@ func decodeThinkingConfig(raw json.RawMessage) (*ThinkingConfig, error) {
 		}
 	}
 	return thinking, nil
+}
+
+func decodeOutputConfig(raw json.RawMessage) (*OutputConfig, error) {
+	const path = "output_config"
+	object, err := decodeObject(raw, path)
+	if err != nil {
+		return nil, err
+	}
+	config := &OutputConfig{Raw: cloneRaw(raw)}
+	if effort, present := object["effort"]; present && !isNull(effort) {
+		if json.Unmarshal(effort, &config.Effort) != nil {
+			return nil, invalidRequest("%s.effort must be a string", path)
+		}
+		switch config.Effort {
+		case "low", "medium", "high", "xhigh", "max":
+		default:
+			return nil, invalidRequest("%s.effort must be low, medium, high, xhigh, or max", path)
+		}
+	}
+	if format, present := object["format"]; present && !isNull(format) {
+		const formatPath = path + ".format"
+		fields, err := decodeObject(format, formatPath)
+		if err != nil {
+			return nil, err
+		}
+		kind, err := requiredNonemptyString(fields, "type", formatPath+".type")
+		if err != nil {
+			return nil, err
+		}
+		if kind != "json_schema" {
+			return nil, invalidRequest("%s.type must be json_schema", formatPath)
+		}
+		schema, present := fields["schema"]
+		if !present {
+			return nil, invalidRequest("%s.schema is required", formatPath)
+		}
+		if _, err := decodeObject(schema, formatPath+".schema"); err != nil {
+			return nil, err
+		}
+		config.Format = &JSONOutputFormat{Schema: cloneRaw(schema), Raw: cloneRaw(format)}
+	}
+	return config, nil
 }
 
 func decodeMetadata(raw json.RawMessage) (*Metadata, error) {

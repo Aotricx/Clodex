@@ -39,6 +39,32 @@ func TestReasoningSignatureRoundTripAndBounds(t *testing.T) {
 	}
 }
 
+func TestTranslateStructuredOutputAndStrictTools(t *testing.T) {
+	const schema = `{"type":"object","properties":{"value":{"type":"string"}},"required":["value"],"additionalProperties":false}`
+	req := decodeRequest(t, `{
+		"model":"m","max_tokens":64,"messages":[{"role":"user","content":"x"}],
+		"output_config":{"format":{"type":"json_schema","schema":`+schema+`}},
+		"tools":[{"name":"lookup","strict":true,"input_schema":`+schema+`}]
+	}`)
+	for _, lite := range []bool{false, true} {
+		selection := normalSelection()
+		selection.Model.UseResponsesLite = lite
+		selection.Model.SupportsParallelToolCalls = false
+		wire, err := json.Marshal(translateOK(t, req, selection, Options{}).Request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{
+			`"format":{"type":"json_schema","strict":true,"schema":` + schema + `,"name":"codex_output_schema"}`,
+			`"name":"lookup","description":"","strict":true,"parameters":` + schema,
+		} {
+			if !strings.Contains(string(wire), want) {
+				t.Errorf("Lite %t: missing %s from %s", lite, want, wire)
+			}
+		}
+	}
+}
+
 func TestTranslateRequestFullHistoryGolden(t *testing.T) {
 	signature, ok := EncodeReasoningSignature(ReasoningReplay{ID: "rs_1", EncryptedContent: "encrypted-reasoning"})
 	if !ok {
@@ -469,6 +495,29 @@ func TestTranslateRequestMapsNestedDocumentInToolResult(t *testing.T) {
 	}
 	if !strings.Contains(got, `"type":"input_file"`) || !strings.Contains(got, `"filename":"tool.pdf"`) {
 		t.Fatalf("tool_result document missing: %s", got)
+	}
+}
+
+func TestTranslateRequestKeepsSearchResultContent(t *testing.T) {
+	const search = `{"type":"search_result","title":"Result title","source":"https://example.com/result","content":[{"type":"text","text":"first snippet"},{"type":"text","text":"second snippet"}]}`
+	req := decodeRequest(t, `{
+		"model":"m","max_tokens":1,
+		"messages":[{"role":"user","content":[`+search+`,{"type":"tool_result","tool_use_id":"call_1","content":[`+search+`]}]}]
+	}`)
+	result := translateOK(t, req, normalSelection(), Options{})
+	if len(result.Request.Input) != 2 {
+		t.Fatalf("search results were not mapped: %#v", result.Request.Input)
+	}
+	message := result.Request.Input[0].(codexwire.Message)
+	inline := message.Content[0].(codexwire.InputText).Text
+	tool := result.Request.Input[1].(codexwire.FunctionCallOutput)
+	nested := string(tool.Output.(codexwire.FunctionOutputText))
+	for _, text := range []string{inline, nested} {
+		for _, want := range []string{"Result title", "https://example.com/result", "first snippet", "second snippet"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("missing %q from search result %q", want, text)
+			}
+		}
 	}
 }
 

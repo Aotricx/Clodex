@@ -114,6 +114,50 @@ func TestReducerPreservesParallelFunctionArgumentStreams(t *testing.T) {
 	}
 }
 
+func TestReducerRecoversUnstreamedTextAndFunctionSuffixes(t *testing.T) {
+	input := []codexstream.Event{
+		event(`{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"pre"}`),
+		event(`{"type":"response.output_text.done","output_index":0,"content_index":0,"text":"prefix"}`),
+		event(`{"type":"response.content_part.done","output_index":0,"content_index":0,"part":{"type":"output_text","text":"prefix"}}`),
+		event(`{"type":"response.output_text.delta","output_index":1,"content_index":0,"delta":"com"}`),
+		event(`{"type":"response.output_item.done","output_index":1,"item":{"type":"message","content":[{"type":"output_text","text":"complete"}]}}`),
+		event(`{"type":"response.output_item.added","output_index":2,"item":{"type":"function_call","call_id":"call_a","name":"lookup","arguments":""}}`),
+		event(`{"type":"response.function_call_arguments.delta","output_index":2,"delta":"{\"q\":"}`),
+		event(`{"type":"response.function_call_arguments.done","output_index":2,"arguments":"{\"q\":1}"}`),
+		event(`{"type":"response.output_item.done","output_index":2,"item":{"type":"function_call","call_id":"call_a","name":"lookup","arguments":"{\"q\":1}"}}`),
+		event(`{"type":"response.output_item.added","output_index":3,"item":{"type":"function_call","call_id":"call_b","name":"lookup","arguments":""}}`),
+		event(`{"type":"response.function_call_arguments.delta","output_index":3,"delta":"{\"q\":"}`),
+		event(`{"type":"response.output_item.done","output_index":3,"item":{"type":"function_call","call_id":"call_b","name":"lookup","arguments":"{\"q\":2}"}}`),
+		event(completed(`{"usage":{"input_tokens":1,"output_tokens":2}}`)),
+	}
+	r := New()
+	var streamed [4]string
+	for _, item := range input {
+		out, err := r.Push(item)
+		if err != nil {
+			t.Fatalf("Push %s: %v", item.Type, err)
+		}
+		for _, output := range out {
+			if output.Kind == KindContentDelta {
+				streamed[output.Index] += output.Delta.Text
+			}
+		}
+	}
+	want := [4]string{"prefix", "complete", `{"q":1}`, `{"q":2}`}
+	if streamed != want {
+		t.Fatalf("streamed = %#v, want %#v", streamed, want)
+	}
+	result, err := r.Result()
+	if err != nil || len(result.Content) != len(want) {
+		t.Fatalf("result = %#v, %v", result, err)
+	}
+	for i, block := range result.Content {
+		if got := block.Text + string(block.Input); got != want[i] {
+			t.Errorf("result content %d = %q, want %q", i, got, want[i])
+		}
+	}
+}
+
 func TestReducerMapsRefusalWebSearchAndUnknownServerTool(t *testing.T) {
 	t.Run("refusal", func(t *testing.T) {
 		r := New()
@@ -199,6 +243,17 @@ func TestReducerMapsWebSearchQueryArrayAndSanitizesServerToolID(t *testing.T) {
 	result, err := r.Result()
 	if err != nil || len(result.Content) != 1 || result.Content[0].ID != "srvtoolu_ws_1_x" || string(result.Content[0].Input) != `{"query":"first"}` || !reflect.DeepEqual(result.Warnings, []Warning{{Kind: WarningWebSearchAction, Count: 1}}) {
 		t.Fatalf("result = %#v, %v", result, err)
+	}
+}
+
+func TestReducerIgnoresDuplicateWebSearchDone(t *testing.T) {
+	r := New()
+	done := event(`{"type":"response.output_item.done","output_index":0,"item":{"type":"web_search_call","id":"ws_1","action":{"type":"search","query":"golang"}}}`)
+	if out, err := r.Push(done); err != nil || len(out) == 0 {
+		t.Fatalf("first Push = %#v, %v", out, err)
+	}
+	if out, err := r.Push(done); err != nil || len(out) != 0 {
+		t.Fatalf("duplicate Push = %#v, %v", out, err)
 	}
 }
 
@@ -367,6 +422,18 @@ func TestReducerIncompleteMissingUsageIsMaxTokens(t *testing.T) {
 				t.Fatalf("Result = %#v, want StopMaxTokens and zero usage", result)
 			}
 		})
+	}
+}
+
+func TestReducerIncompleteContentFilterIsRefusal(t *testing.T) {
+	r := New()
+	_, err := r.Push(event(`{"type":"response.incomplete","response":{"id":"r","incomplete_details":{"reason":"content_filter"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := r.Result()
+	if err != nil || result.StopReason != StopRefusal {
+		t.Fatalf("result = %#v, %v", result, err)
 	}
 }
 

@@ -15,7 +15,9 @@ import (
 type Config struct {
 	Port                    int
 	Model                   string
+	ModelExplicit           bool
 	SmallFastModel          string
+	SmallFastModelExplicit  bool
 	DebugWire               bool
 	EmptyCompletionRetries  int
 	TransientRetries        int
@@ -31,7 +33,7 @@ type Config struct {
 func Defaults() Config {
 	return Config{
 		Port:                    8484,
-		Model:                   "gpt-6.1-sol:medium",
+		Model:                   "gpt-6.2-sol:medium",
 		SmallFastModel:          "gpt-6-luna:low",
 		DebugWire:               false,
 		EmptyCompletionRetries:  10,
@@ -60,12 +62,14 @@ func LoadServe(args []string, lookupEnv func(string) (string, bool)) (Config, er
 	}
 	if value, ok := lookupEnv("CLODEX_MODEL"); ok {
 		cfg.Model = strings.TrimSpace(value)
+		cfg.ModelExplicit = true
 		if cfg.Model == "" {
 			return Config{}, fmt.Errorf("CLODEX_MODEL: model must not be empty")
 		}
 	}
 	if value, ok := lookupEnv("CLODEX_SMALL_FAST_MODEL"); ok {
 		cfg.SmallFastModel = strings.TrimSpace(value)
+		cfg.SmallFastModelExplicit = true
 		if cfg.SmallFastModel == "" {
 			return Config{}, fmt.Errorf("CLODEX_SMALL_FAST_MODEL: small fast model must not be empty")
 		}

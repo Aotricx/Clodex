@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"github.com/Aotricx/Clodex/internal/catalog"
+	"github.com/Aotricx/Clodex/internal/config"
 	"github.com/Aotricx/Clodex/internal/model"
 )
 
@@ -42,7 +44,7 @@ func TestParseClaudeArgs(t *testing.T) {
 		{
 			name: "launcher overrides",
 			args: []string{"--model", "gpt-main:xhigh", "--small-fast-model=gpt-small:medium", "--", "--verbose"},
-			want: Arguments{Model: "gpt-main:xhigh", SmallFastModel: "gpt-small:medium", ClaudeArgs: []string{"--verbose"}},
+			want: Arguments{Model: "gpt-main:xhigh", SmallFastModel: "gpt-small:medium", ClaudeArgs: []string{"--verbose"}, modelOverride: true, smallFastOverride: true},
 		},
 		{name: "no Claude arguments", want: Arguments{Model: "gpt-main:medium", SmallFastModel: "gpt-small:low"}},
 		{name: "missing model", args: []string{"--model"}, wantErr: "--model requires"},
@@ -89,6 +91,7 @@ func TestProbeHealth(t *testing.T) {
 		{name: "HTTP status", status: 404, body: `{}`, wantErr: ErrForeignListener},
 		{name: "malformed", status: 200, body: `{`, wantErr: ErrForeignListener},
 		{name: "trailing JSON", status: 200, body: `{"service":"clodex","status":"ok","version":"v"}{}`, wantErr: ErrForeignListener},
+		{name: "oversized response", status: 200, body: `{"service":"clodex","status":"ok","version":"v"}` + strings.Repeat(" ", maxHealthResponseBytes), wantErr: ErrForeignListener},
 	}
 
 	for _, test := range tests {
@@ -201,7 +204,13 @@ func TestRunReusesHealthyProxyAndBuildsClaudeEnvironment(t *testing.T) {
 			"ANTHROPIC_UNIX_SOCKET=/tmp/anthropic.sock",
 			"CLAUDE_CODE_USE_BEDROCK=1",
 			"CLAUDE_CODE_USE_VERTEX=1",
+			"CLAUDE_CODE_USE_FOUNDRY=1",
+			"CLAUDE_CODE_USE_MANTLE=1",
+			"CLAUDE_CODE_USE_ANTHROPIC_AWS=1",
+			"CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD=1",
 			"HTTP_PROXY=http://proxy.example:8080",
+			"no_proxy=local.test other.test",
+			"NO_PROXY=service.test",
 		}
 	}
 	options.Dependencies.Spawn = func(_ context.Context, command Command) (Process, error) {
@@ -236,18 +245,20 @@ func TestRunReusesHealthyProxyAndBuildsClaudeEnvironment(t *testing.T) {
 		"ANTHROPIC_UNIX_SOCKET",
 		"CLAUDE_CODE_USE_BEDROCK",
 		"CLAUDE_CODE_USE_VERTEX",
+		"CLAUDE_CODE_USE_FOUNDRY",
+		"CLAUDE_CODE_USE_MANTLE",
+		"CLAUDE_CODE_USE_ANTHROPIC_AWS",
+		"CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
 		"CLAUDE_CODE_MAX_CONTEXT_TOKENS",
 	} {
 		if _, ok := environmentValue(command.Env, key); ok {
 			t.Errorf("%s survived launcher environment", key)
 		}
 	}
-	noProxy, ok := environmentValue(command.Env, "NO_PROXY")
-	if !ok {
-		t.Fatal("NO_PROXY missing while HTTP_PROXY is passed through")
-	}
-	if !strings.Contains(noProxy, "127.0.0.1") || !strings.Contains(noProxy, "localhost") {
-		t.Fatalf("NO_PROXY = %q, want 127.0.0.1 and localhost", noProxy)
+	for _, want := range []string{"no_proxy=local.test,other.test,127.0.0.1,localhost", "NO_PROXY=service.test,127.0.0.1,localhost"} {
+		if !slices.Contains(command.Env, want) {
+			t.Errorf("launcher did not pass %q", want)
+		}
 	}
 	for _, key := range targetEnvironmentKeys {
 		if count := envKeyCount(command.Env, key); count != 1 {
@@ -420,8 +431,8 @@ func TestRunSpawnedProxyDoesNotInheritParentStdio(t *testing.T) {
 		t.Fatalf("commands = %d, want proxy and Claude", len(commands))
 	}
 	proxy, claude := commands[0], commands[1]
-	if proxy.Stdout == parentOut || proxy.Stderr == parentErr || proxy.Stdin == parentIn {
-		t.Fatalf("proxy inherited parent stdio: stdin=%T stdout=%T stderr=%T", proxy.Stdin, proxy.Stdout, proxy.Stderr)
+	if proxy.Stdout != nil || proxy.Stderr != nil || proxy.Stdin != nil {
+		t.Fatalf("proxy stdio should use the null device: stdin=%T stdout=%T stderr=%T", proxy.Stdin, proxy.Stdout, proxy.Stderr)
 	}
 	if claude.Stdin != parentIn || claude.Stdout != parentOut || claude.Stderr != parentErr {
 		t.Fatalf("claude stdio = stdin=%T stdout=%T stderr=%T, want parent streams", claude.Stdin, claude.Stdout, claude.Stderr)
@@ -464,6 +475,35 @@ func TestRunKillsAndWaitsForFailedProxyStart(t *testing.T) {
 	}
 	if !proxy.killed.Load() || !proxy.waited.Load() {
 		t.Fatalf("failed proxy cleanup killed=%v waited=%v", proxy.killed.Load(), proxy.waited.Load())
+	}
+}
+
+func TestRunBoundsInFlightReadinessProbe(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	proxy := newProcessStub()
+	options := testOptions(8484)
+	options.ReadyTimeout = 20 * time.Millisecond
+	options.Dependencies = testDependencies()
+	options.Dependencies.Spawn = func(context.Context, Command) (Process, error) { return proxy, nil }
+	calls := 0
+	options.Dependencies.Probe = func(probeContext context.Context, _ string) (Health, error) {
+		calls++
+		if calls == 1 {
+			return Health{}, ErrProxyUnavailable
+		}
+		if _, ok := probeContext.Deadline(); !ok {
+			return Health{}, errors.New("in-flight health probe has no deadline")
+		}
+		<-probeContext.Done()
+		return Health{}, probeContext.Err()
+	}
+	if err := Run(ctx, nil, options); err == nil || !strings.Contains(err.Error(), "did not become healthy within") {
+		t.Fatalf("Run() = %v, want readiness timeout", err)
+	}
+	if !proxy.killed.Load() || !proxy.waited.Load() {
+		t.Fatal("timed-out proxy was not cleaned up")
 	}
 }
 
@@ -618,10 +658,48 @@ func TestRunUsesShippingModelDefaults(t *testing.T) {
 		t.Fatalf("Run() error = %v", err)
 	}
 	assertEnv(t, command.Env, map[string]string{
-		"ANTHROPIC_MODEL":                 "gpt-6.1-sol:medium[1m]",
+		"ANTHROPIC_MODEL":                 "gpt-6.2-sol:medium[1m]",
 		"ANTHROPIC_SMALL_FAST_MODEL":      "gpt-6-luna:low[1m]",
-		"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "272000",
+		"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "500000",
 	})
+}
+
+func TestRunUsesAvailableModelOnlyForImplicitDefaults(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"implicit", "environment", "flag"} {
+		t.Run(name, func(t *testing.T) {
+			var command Command
+			options := Options{Port: 8484, Dependencies: testDependencies()}
+			options.Dependencies.Probe = func(context.Context, string) (Health, error) { return healthy(), nil }
+			options.Dependencies.Spawn = func(_ context.Context, got Command) (Process, error) {
+				command = got
+				process := newProcessStub()
+				process.complete(nil)
+				return process, nil
+			}
+			var args []string
+			if name == "environment" {
+				options.ModelExplicit = true
+			}
+			if name == "flag" {
+				args = []string{"--model", config.Defaults().Model}
+			}
+			err := Run(t.Context(), args, options)
+			if name != "implicit" {
+				if err == nil || command.Path != "" {
+					t.Fatal("launcher accepted an unavailable explicit model")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			assertEnv(t, command.Env, map[string]string{
+				"ANTHROPIC_MODEL":            "gpt-main:medium[1m]",
+				"ANTHROPIC_SMALL_FAST_MODEL": "gpt-main:medium[1m]",
+			})
+		})
+	}
 }
 
 func TestRunSubprocessPassThroughAndSpawnedHealth(t *testing.T) {

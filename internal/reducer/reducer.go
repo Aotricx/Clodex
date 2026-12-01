@@ -27,6 +27,7 @@ type outputContentKey struct {
 type blockState struct {
 	block     ContentBlock
 	index     int
+	output    int // source output index for text blocks
 	itemID    string
 	closed    bool
 	encrypted string
@@ -201,12 +202,11 @@ func (r *Reducer) outputItem(upstream codexstream.Event, done bool) ([]Event, er
 		if item.EncryptedContent != "" {
 			state.encrypted = item.EncryptedContent
 		}
-		if !done {
+		if !done || state.closed {
 			return events, nil
 		}
 		rebuilt := joinSummaryParts(item.Summary)
-		current := strings.TrimSuffix(state.block.Thinking, "\n\n")
-		if current == "" {
+		if state.block.Thinking == "" {
 			for _, summary := range item.Summary {
 				if summary.Text == "" {
 					continue
@@ -220,8 +220,7 @@ func (r *Reducer) outputItem(upstream codexstream.Event, done bool) ([]Event, er
 				r.semantic = true
 				events = append(events, contentDelta(state, DeltaThinking, summary.Text))
 			}
-		} else if rebuilt != "" && rebuilt != current && rebuilt != state.block.Thinking && strings.HasPrefix(rebuilt, current) {
-			rest := rebuilt[len(current):]
+		} else if rest := completionSuffix(state.block.Thinking, rebuilt); rest != "" {
 			state.block.Thinking = rebuilt
 			r.semantic = true
 			events = append(events, contentDelta(state, DeltaThinking, rest))
@@ -234,16 +233,14 @@ func (r *Reducer) outputItem(upstream codexstream.Event, done bool) ([]Event, er
 		if err != nil {
 			return nil, err
 		}
-		if !done {
-			if item.Arguments != "" {
-				state.block.Input = append(state.block.Input, item.Arguments...)
-				events = append(events, contentDelta(state, DeltaInputJSON, item.Arguments))
+		if !state.closed {
+			if rest := completionSuffix(string(state.block.Input), item.Arguments); rest != "" {
+				state.block.Input = append(state.block.Input, rest...)
+				events = append(events, contentDelta(state, DeltaInputJSON, rest))
 			}
-			return events, nil
 		}
-		if len(state.block.Input) == 0 && item.Arguments != "" {
-			state.block.Input = append(state.block.Input, item.Arguments...)
-			events = append(events, contentDelta(state, DeltaInputJSON, item.Arguments))
+		if !done {
+			return events, nil
 		}
 		closed, err := r.close(state)
 		return append(events, closed...), err
@@ -270,19 +267,15 @@ func (r *Reducer) outputItem(upstream codexstream.Event, done bool) ([]Event, er
 			if refusal {
 				value = part.Refusal
 			}
-			if state.block.Text == "" && value != "" {
-				state.block.Text = value
-				r.semantic = true
-				events = append(events, contentDelta(state, DeltaText, value))
-			}
+			events = r.appendText(state, events, value, true)
 			closed, err := r.close(state)
 			if err != nil {
 				return nil, err
 			}
 			events = append(events, closed...)
 		}
-		for key, state := range r.byContent {
-			if key.output != output || state.closed {
+		for _, state := range r.blocks {
+			if state.output != output || state.block.Type != BlockText || state.closed {
 				continue
 			}
 			closed, err := r.close(state)
@@ -295,7 +288,7 @@ func (r *Reducer) outputItem(upstream codexstream.Event, done bool) ([]Event, er
 
 	case "web_search_call":
 		state, events := r.ensureWebSearch(output, item.ID)
-		if !done {
+		if !done || state.closed {
 			return events, nil
 		}
 		input, mapped, lossy := webSearchInput(item.Action)
@@ -376,6 +369,9 @@ func (r *Reducer) reasoningText(upstream codexstream.Event, done bool) ([]Event,
 		return nil, fmt.Errorf("%w: reasoning delta lacks output index", ErrMalformedContent)
 	}
 	state, events := r.ensureReasoning(*decoded.OutputIndex, decoded.ItemID)
+	if state.closed {
+		return events, nil
+	}
 	text := decoded.Delta
 	if done {
 		text = decoded.Text
@@ -397,7 +393,7 @@ func (r *Reducer) reasoningPart(upstream codexstream.Event) ([]Event, error) {
 		return nil, fmt.Errorf("%w: reasoning summary part lacks output index", ErrMalformedContent)
 	}
 	state, events := r.ensureReasoning(*decoded.OutputIndex, decoded.ItemID)
-	if state.block.Thinking == "" {
+	if state.closed || state.block.Thinking == "" {
 		return events, nil
 	}
 	const separator = "\n\n"
@@ -426,9 +422,9 @@ func (r *Reducer) functionArguments(upstream codexstream.Event, done bool) ([]Ev
 	}
 	value := decoded.Delta
 	if done {
-		value = decoded.Arguments
+		value = completionSuffix(string(state.block.Input), decoded.Arguments)
 	}
-	if value == "" || (done && len(state.block.Input) != 0) {
+	if value == "" {
 		return nil, nil
 	}
 	state.block.Input = append(state.block.Input, value...)
@@ -458,19 +454,7 @@ func (r *Reducer) textEvent(upstream codexstream.Event, done, refusal bool) ([]E
 			value = payload.Refusal
 		}
 	}
-	if state.closed {
-		if done && value != "" && state.block.Text == "" {
-			state.block.Text = value
-			r.semantic = true
-		}
-		return events, nil
-	}
-	if value != "" && (!done || state.block.Text == "") {
-		state.block.Text += value
-		r.semantic = true
-		events = append(events, contentDelta(state, DeltaText, value))
-	}
-	return events, nil
+	return r.appendText(state, events, value, done), nil
 }
 
 func (r *Reducer) ensureText(output, content int, refusal bool) (*blockState, []Event) {
@@ -479,6 +463,7 @@ func (r *Reducer) ensureText(output, content int, refusal bool) (*blockState, []
 		return state, nil
 	}
 	state, events := r.open(ContentBlock{Type: BlockText})
+	state.output = output
 	r.byContent[key] = state
 	if refusal {
 		r.refusal = true
@@ -521,16 +506,37 @@ func (r *Reducer) contentPart(upstream codexstream.Event, done bool) ([]Event, e
 	if refusal {
 		value = part.Refusal
 	}
-	if value != "" && state.block.Text == "" {
-		state.block.Text = value
-		r.semantic = true
-		events = append(events, contentDelta(state, DeltaText, value))
-	}
+	events = r.appendText(state, events, value, true)
 	if done {
 		closed, err := r.close(state)
 		return append(events, closed...), err
 	}
 	return events, nil
+}
+
+func (r *Reducer) appendText(state *blockState, events []Event, text string, full bool) []Event {
+	if state.closed {
+		return events
+	}
+	if full {
+		text = completionSuffix(state.block.Text, text)
+	}
+	if text == "" {
+		return events
+	}
+	state.block.Text += text
+	r.semantic = true
+	return append(events, contentDelta(state, DeltaText, text))
+}
+
+// A completion can fill omitted deltas only when it agrees with the prefix
+// that the client has already received.
+func completionSuffix(streamed, completed string) string {
+	suffix, ok := strings.CutPrefix(completed, streamed)
+	if !ok {
+		return ""
+	}
+	return suffix
 }
 
 func (r *Reducer) open(block ContentBlock) (*blockState, []Event) {
@@ -742,6 +748,9 @@ func (r *Reducer) finish(upstream codexstream.Event) ([]Event, error) {
 	stop := StopEndTurn
 	if upstream.Type == "response.incomplete" {
 		stop = StopMaxTokens
+		if response.IncompleteDetails != nil && response.IncompleteDetails.Reason == "content_filter" {
+			stop = StopRefusal
+		}
 	} else if r.refusal {
 		stop = StopRefusal
 	} else if r.toolUse {

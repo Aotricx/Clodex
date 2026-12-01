@@ -101,23 +101,17 @@ type parsedID struct {
 // 2048, 8192, 16384, 32768, and 65536 tokens. Unsupported budget tiers project
 // downward onto efforts advertised by the selected model.
 func Resolve(cat catalog.Catalog, requestedID, defaultID string, thinkingBudget int) (Selection, error) {
-	configured, err := parseID(normalizeExternalID(defaultID))
-	if err != nil {
-		return Selection{}, fmt.Errorf("invalid default model ID %q: %w", defaultID, err)
-	}
-	defaultModel, ok := cat.Find(configured.slug)
-	if !ok {
-		return Selection{}, fmt.Errorf("default model %q is not present in catalog", configured.slug)
-	}
-	if configured.effort != "" && !supportsEffort(defaultModel, configured.effort) {
-		return Selection{}, fmt.Errorf("default model %q does not support effort %q", configured.slug, configured.effort)
-	}
-	if configured.fast {
-		if err := validateFast(defaultModel); err != nil {
-			return Selection{}, fmt.Errorf("default model %q: %w", configured.slug, err)
-		}
-	}
+	return ResolveWithEffort(cat, requestedID, defaultID, "", thinkingBudget)
+}
 
+// ResolveWithEffort also accepts the request-level effort. An explicit model
+// suffix takes precedence, then the request-level effort, the configured alias
+// default, and finally the thinking budget or catalog default.
+func ResolveWithEffort(cat catalog.Catalog, requestedID, defaultID, requestEffort string, thinkingBudget int) (Selection, error) {
+	configured, defaultModel, err := resolveDefault(cat, defaultID)
+	if err != nil {
+		return Selection{}, err
+	}
 	requested, err := parseID(normalizeExternalID(requestedID))
 	if err != nil {
 		return Selection{}, fmt.Errorf("invalid requested model ID %q: %w", requestedID, err)
@@ -131,6 +125,9 @@ func Resolve(cat catalog.Catalog, requestedID, defaultID string, thinkingBudget 
 	}
 
 	effort := requested.effort
+	if effort == "" {
+		effort = requestEffort
+	}
 	if effort == "" && fallback {
 		effort = configured.effort
 	}
@@ -156,6 +153,56 @@ func Resolve(cat catalog.Catalog, requestedID, defaultID string, thinkingBudget 
 		selection.ServiceTier = fastServiceTier
 	}
 	return selection, nil
+}
+
+// ResolveConfiguredDefault validates an explicit default or chooses the
+// highest-priority visible model when the built-in model is unavailable.
+func ResolveConfiguredDefault(cat catalog.Catalog, defaultID string, explicit bool) (string, error) {
+	_, _, err := resolveDefault(cat, defaultID)
+	if err == nil {
+		return defaultID, nil
+	}
+	if explicit {
+		return "", err
+	}
+	configured, parseErr := parseID(normalizeExternalID(defaultID))
+	if parseErr != nil {
+		return "", err
+	}
+	if _, found := cat.Find(configured.slug); found {
+		return "", err
+	}
+	var best catalog.Model
+	for _, candidate := range cat.Models {
+		if candidate.Visibility != "hide" && (best.Slug == "" || candidate.Priority < best.Priority) {
+			best = candidate
+		}
+	}
+	if best.Slug == "" {
+		return "", err
+	}
+	return best.Slug, nil
+}
+
+func resolveDefault(cat catalog.Catalog, defaultID string) (parsedID, catalog.Model, error) {
+	configured, err := parseID(normalizeExternalID(defaultID))
+	if err != nil {
+		return parsedID{}, catalog.Model{}, fmt.Errorf("invalid default model ID %q: %w", defaultID, err)
+	}
+	defaultModel, ok := cat.Find(configured.slug)
+	if !ok {
+		return parsedID{}, catalog.Model{}, fmt.Errorf("default model %q is not present in catalog", configured.slug)
+	}
+	if configured.effort != "" && !supportsEffort(defaultModel, configured.effort) {
+		return parsedID{}, catalog.Model{}, fmt.Errorf("default model %q does not support effort %q", configured.slug, configured.effort)
+	}
+	if configured.fast {
+		if err := validateFast(defaultModel); err != nil {
+			return parsedID{}, catalog.Model{}, fmt.Errorf("default model %q: %w", configured.slug, err)
+		}
+	}
+
+	return configured, defaultModel, nil
 }
 
 // NearestSupportedFloor returns the highest catalog-advertised effort strictly

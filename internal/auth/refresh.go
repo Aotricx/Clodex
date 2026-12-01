@@ -93,7 +93,7 @@ func (c *Coordinator) Ensure(ctx context.Context) (Credentials, error) {
 	if !due {
 		return credentialsFromFile(current)
 	}
-	return c.coalesce(ctx, func() (Credentials, error) {
+	return c.coalesce(ctx, "", func() (Credentials, error) {
 		return c.refreshIf(ctx, func(file *File) (bool, error) {
 			return file.RefreshDue(c.now())
 		})
@@ -110,7 +110,7 @@ func (c *Coordinator) Force(ctx context.Context, failedAccessToken string) (Cred
 	if err := c.validateStore(); err != nil {
 		return Credentials{}, err
 	}
-	return c.coalesce(ctx, func() (Credentials, error) {
+	return c.coalesce(ctx, failedAccessToken, func() (Credentials, error) {
 		return c.refreshIf(ctx, func(file *File) (bool, error) {
 			if failedAccessToken != "" && file.Tokens.AccessToken != failedAccessToken {
 				return false, nil
@@ -233,6 +233,7 @@ func (c *Coordinator) refreshIf(
 
 func (c *Coordinator) coalesce(
 	ctx context.Context,
+	rejectedToken string,
 	operation func() (Credentials, error),
 ) (Credentials, error) {
 	key := coalescingPath(c.Store.Path)
@@ -251,6 +252,10 @@ func (c *Coordinator) coalesce(
 			return Credentials{}, ctx.Err()
 		case <-existing.done:
 			if errors.Is(existing.err, context.Canceled) || errors.Is(existing.err, context.DeadlineExceeded) {
+				continue
+			}
+			if existing.err == nil && rejectedToken != "" && existing.credentials.AccessToken() == rejectedToken {
+				// A proactive check may return the current token without refreshing.
 				continue
 			}
 			return existing.credentials, existing.err

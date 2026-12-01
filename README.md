@@ -8,7 +8,7 @@ Clodex lets you run **GPT/Codex models inside Claude Code** — same terminal ha
 use, same agentic loop, different model underneath. It's a local proxy: Claude Code speaks the
 Anthropic Messages API on one side, the ChatGPT Codex backend
 (`https://chatgpt.com/backend-api/codex`) speaks its own Responses-style protocol on the other, and
-Clodex translates faithfully between them, advertising Codex CLI `0.160.1` for model discovery
+Clodex translates faithfully between them, advertising Codex CLI `0.172.0` for model discovery
 and requests, and authenticating with your ChatGPT subscription OAuth credentials in the Codex CLI's shared
 `~/.codex/auth.json`. No OpenAI API-key path, no second provider, one backend. One static Go
 binary, no runtime dependencies.
@@ -57,10 +57,9 @@ OAuth client id and pinned protocol headers. Whatever follows from that — rate
 rejection, or action against the account — lands on your ChatGPT account. OpenAI's terms, not this
 project, govern what is permitted.
 
-**The proxy has no authentication.** No route checks an `Authorization` header, an `x-api-key`, a
-bearer token, or the request's `Host`/`Origin`. While the proxy runs, any process on your machine
-that can reach `127.0.0.1:<port>` can spend your ChatGPT subscription through it, and `GET /status`
-discloses your plan tier and rate-limit state. Read [Security](#security) before you leave it up.
+**Treat the proxy as trusted-local only.** It accepts loopback hostnames and checks the browser
+origin of writes. Any local process with access to the port can still use your subscription and
+read rate-limit state. See [Security](#security).
 
 ## How it works
 
@@ -122,7 +121,7 @@ Everything after `--` reaches `claude` untouched.
 
 ```sh
 clodex claude
-clodex claude --model gpt-6.1-sol:high:fast -- --print "Explain this repository"
+clodex claude --model gpt-6.2-sol:high:fast -- --print "Explain this repository"
 ```
 
 **4. Or run the proxy standalone** and point an existing Claude Code at it. `clodex serve` runs in
@@ -165,44 +164,40 @@ the Codex CLI: the backend rejects `reasoning.effort: "ultra"`, so Clodex sends 
 not reproduce the CLI's multi-agent delegation. The live catalog is authoritative at runtime; below
 is the compiled offline fallback used when discovery is unavailable.
 
-| Slug | Default effort | Supported efforts | `:fast` |
-| --- | --- | --- | --- |
-| `gpt-6.1-sol` | `medium` | low, medium, high, xhigh, max, ultra | yes |
-| `gpt-6-astra` | `low` | low, medium, high, xhigh, max, ultra | yes |
-| `gpt-6-sol` | `medium` | low, medium, high, xhigh, max, ultra | yes |
-| `gpt-6-luna` | `medium` | low, medium, high, xhigh, max | yes |
-| `gpt-reserve` | `medium` | low, medium, high, xhigh, max | yes |
-| `gpt-5.6-sol` | `medium` | low, medium, high, xhigh, max, ultra | yes |
-| `gpt-5.6-terra` | `medium` | low, medium, high, xhigh, max, ultra | yes |
-| `gpt-5.6-luna` | `medium` | low, medium, high, xhigh, max | yes |
-| `gpt-5.5` | `xhigh` | low, medium, high, xhigh | yes |
-| `codex-auto-review` | `medium` | low, medium, high, xhigh, max | yes |
+| Slug | Default effort | Supported efforts | Active context |
+| --- | --- | --- | ---: |
+| `gpt-6.2-sol` | `medium` | low, medium, high, xhigh, max, ultra | 500,000 |
+| `gpt-6.2-astra` | `low` | low, medium, high, xhigh, max, ultra | 272,000 |
+| `gpt-6.1-terra` | `low` | low, medium, high, xhigh, max, ultra | 500,000 |
+| `gpt-reserve` | `medium` | low, medium, high, xhigh, max | 272,000 |
+| `gpt-6.1-sol` | `medium` | low, medium, high, xhigh, max, ultra | 500,000 |
+| `gpt-6-astra` | `medium` | low, medium, high, xhigh, max, ultra | 272,000 |
+| `gpt-6-sol` | `medium` | low, medium, high, xhigh, max, ultra | 272,000 |
+| `gpt-6-luna` | `medium` | low, medium, high, xhigh, max | 272,000 |
+| `gpt-5.6-sol` | `medium` | low, medium, high, xhigh, max, ultra | 272,000 |
+| `gpt-5.6-terra` | `medium` | low, medium, high, xhigh, max, ultra | 272,000 |
+| `gpt-5.6-luna` | `medium` | low, medium, high, xhigh, max | 272,000 |
+| `codex-auto-review` | `medium` | low, medium, high, xhigh, max | 272,000 |
 
-Every fallback model advertises a 272,000-token active context window. All of them except
-`gpt-5.5` also advertise an 872,000-token maximum context window upstream; Clodex records that
-field but does not use it, so no model selection expands the active window.
+Each fallback model offers `:fast`. These models also advertise an 872,000-token maximum
+context window. Clodex uses the active context window in the table for Claude Code's
+auto-compaction setting.
 
-The GPT-6 family is `gpt-6.1-sol` (latest workhorse, the default), `gpt-6-astra`
-(frontier), `gpt-6-sol` (previous workhorse), and `gpt-6-luna` (fast and affordable).
-The backend lists GPT-6.1 Sol only to clients advertising Codex `0.159.0` or newer,
-GPT-6 Sol and Luna only to `0.155.0` or newer, and Astra only to `0.153.0` or newer;
-Clodex advertises `0.160.1`. Run one with, for example,
-`clodex claude --model gpt-6.1-sol:high:fast`. Astra
-defaults to `low` effort upstream, so name the effort you want; Luna has no `ultra`.
-The fallback capabilities come from the Codex subscription catalog, which can
-differ from the public API. See [GPT-6 verification](docs/GPT6.md) for provenance,
-capability coverage, and repeatable tests.
+GPT-6.2 Sol is the default. GPT-6.2 Astra handles more demanding work and GPT-6.1 Terra is
+optimized for visual tasks and computer use. Live discovery required at least Codex `0.166.0`
+for the GPT-6.2 models and `0.159.0` for Terra. Clodex advertises `0.172.0` for discovery and
+inference. The catalog reflects Codex subscription capabilities, which can differ from the
+public API. [GPT-6 verification](docs/GPT6.md)
 
-`gpt-reserve`, `gpt-5.5`, and
-`codex-auto-review` are marked `visibility: hide` upstream; Clodex does not filter on that field,
-so they are still listed and selectable. For your account's real list, ask a running proxy:
+Clodex lists the hidden `gpt-reserve` and `codex-auto-review` slugs when present in the catalog.
+The retired `gpt-5.5` is absent from the fallback. For your account's real list, ask a running proxy:
 
 ```sh
 curl -s http://127.0.0.1:8484/v1/models | jq -r '.data[].id'
 ```
 
 `clodex claude` sets `ANTHROPIC_MODEL` to a canonical GPT id plus `[1m]` (for example
-`gpt-6.1-sol:medium[1m]`). Current Claude Code strips that marker itself. `/v1/models` still
+`gpt-6.2-sol:medium[1m]`). Current Claude Code strips that marker itself. `/v1/models` still
 lists reversible `anthropic-clodex-…[1m]` twins so older pickers keep working, and the proxy
 unwraps either form back to a catalog GPT id — a shim, not an alias policy or a context expansion.
 
@@ -211,7 +206,7 @@ unwraps either form back to a catalog GPT id — a shim, not an alias policy or 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `CLODEX_PORT` | `8484` | Loopback listen port |
-| `CLODEX_MODEL` | `gpt-6.1-sol:medium` | Main model |
+| `CLODEX_MODEL` | `gpt-6.2-sol:medium` | Main model |
 | `CLODEX_SMALL_FAST_MODEL` | `gpt-6-luna:low` | Small/fast model |
 | `CLODEX_DEBUG_WIRE` | `false` | Wire dumps are failure-triggered and redacted, written under `~/.clodex/wire`; `true` (or `--debug-wire`) records **every** request/response pair |
 | `CLODEX_EMPTY_RETRIES` | `10` | Retries for an empty upstream completion |
@@ -229,12 +224,18 @@ All on `127.0.0.1` only, none authenticated.
 | `GET /healthz` | Health probe the launcher uses: status, service name, version |
 | `GET /status` | Auth summary, catalog freshness, rate limits, translation-warning and retry/breaker counters, active sessions, and a bounded ring of the last 64 calls' latency (`timing`: TTFT, total, upstream-wait, first-event, and commit-gate durations, plus attempt counts) |
 | `GET /v1/models` | Catalog-derived model list — canonical GPT ids and their carrier twins |
+| `GET /v1/models/{id}` | Metadata for one catalog model or variant |
 | `POST /v1/messages` | Anthropic Messages, streaming or buffered, through one ordered reducer |
 | `POST /v1/messages/count_tokens` | Offline exact `o200k_base` counting; no network call |
 
 Clodex sets no output-token cap: the Codex backend exposes no output-token maximum and rejects an
 output-limit field, so Anthropic `max_tokens` is accepted and warning-accounted rather than turned
-into an invented cap. A genuine upstream `response.incomplete` still maps to `stop_reason: max_tokens`.
+into an invented cap. An upstream output-token limit maps to `stop_reason: max_tokens`, and a
+content filter maps to `stop_reason: refusal`.
+
+Messages accept `output_config.format` with a JSON schema, strict function tools, and
+`output_config.effort`. Schemas must use the Codex-supported subset of JSON Schema. An effort
+suffix in a model ID takes precedence over the request's output effort.
 
 ## Troubleshooting
 
@@ -252,12 +253,8 @@ into an invented cap. A genuine upstream `response.incomplete` still maps to `st
 
 Behavior you can observe. [`docs/EVIDENCE.md`](docs/EVIDENCE.md) is the full engineering ledger.
 
-- **Late upstream events surface as errors.** A non-terminal event arriving after a terminal response
-  makes the reducer fail: buffered mode can replace an already-complete result with a 502, and
-  streaming can append an error event after `message_stop`.
-- **Proxy-side stop sequences can truncate a non-text block.** After a match, streaming suppresses
-  later deltas for every open block, so an unusual interleaving of text and tool/thinking blocks can
-  cut a non-text block short. Buffered assembly preserves it.
+- **Requests with stop sequences stream blocks in content order.** A later interleaved block waits
+  for earlier blocks to close so a stop match can discard it fully in both response modes.
 - **`message_start` reports zero usage** — Codex supplies authoritative usage only at the terminal event.
 - **A reasoning-only opening can look like a hang.** Clodex delays initial downstream bytes until
   semantic output, so a terminal-only retry can still return an honest 503; that gap carries no pings.
@@ -273,18 +270,11 @@ Behavior you can observe. [`docs/EVIDENCE.md`](docs/EVIDENCE.md) is the full eng
 
 ## Security
 
-The proxy performs no authentication on any route: no `Authorization`, `x-api-key`, or bearer check
-anywhere in the handler, and no `Host` or `Origin` validation. The
-`ANTHROPIC_AUTH_TOKEN=clodex-loopback-dummy` the launcher sets is a literal non-secret constant —
-Claude Code merely requires the variable to be set, and it protects nothing. Consequence: while
-Clodex is running, any process on the machine that can reach `127.0.0.1:<port>` can spend your
-ChatGPT subscription through it, and `/status` discloses your plan tier and rate-limit state. The
-listener is forced to IPv4 loopback with no option to widen it, so other machines cannot reach it —
-but that is a bind address, not access control.
-
-Mitigation: run the proxy only while you need it, and treat the port as trusted-local-only — do not
-forward it, tunnel it, or share the machine's loopback with untrusted code. Tokens and account
-identifiers are redacted from status output, errors, and diagnostics.
+Clodex binds to IPv4 loopback, accepts `Host` values for `127.0.0.1` and `localhost`, and blocks
+cross-origin browser writes. The proxy trusts local processes on that port.
+`ANTHROPIC_AUTH_TOKEN=clodex-loopback-dummy` is a public constant used to configure Claude Code.
+Keep the port local to your machine. Wire dumps redact recognizable credentials and account
+identifiers, but can contain conversation text, tool data, and model output. Keep them private.
 
 ## Credits and license
 

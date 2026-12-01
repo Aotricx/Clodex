@@ -220,7 +220,8 @@ func runClaude(ctx context.Context, args []string, cfg config.Config) error {
 	coordinator := &auth.Coordinator{Store: store, OAuth: &oauth.Client{}}
 	manager := &catalog.Manager{CachePath: paths.Catalog, Discovery: &catalog.DiscoveryClient{Auth: coordinator}}
 	return launcher.Run(ctx, args, launcher.Options{
-		Port: cfg.Port, Model: cfg.Model, SmallFastModel: cfg.SmallFastModel,
+		Port: cfg.Port, Model: cfg.Model, ModelExplicit: cfg.ModelExplicit,
+		SmallFastModel: cfg.SmallFastModel, SmallFastModelExplicit: cfg.SmallFastModelExplicit,
 		Dependencies: launcher.Dependencies{Catalog: manager},
 	})
 }

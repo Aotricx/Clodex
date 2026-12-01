@@ -14,6 +14,7 @@ import (
 	"github.com/Aotricx/Clodex/internal/anthropic"
 	"github.com/Aotricx/Clodex/internal/catalog"
 	"github.com/Aotricx/Clodex/internal/codexwire"
+	"github.com/Aotricx/Clodex/internal/model"
 	"github.com/Aotricx/Clodex/internal/redact"
 	"github.com/Aotricx/Clodex/internal/requestprep"
 	clodexstatus "github.com/Aotricx/Clodex/internal/status"
@@ -38,24 +39,26 @@ type RequestCounter interface {
 
 // Options contains required HTTP-boundary dependencies.
 type Options struct {
-	Version      string
-	Status       *clodexstatus.State
-	Catalog      CatalogResolver
-	Counter      RequestCounter
-	DefaultModel string
-	Messages     http.Handler
-	BeforeStatus func(context.Context) error
+	Version              string
+	Status               *clodexstatus.State
+	Catalog              CatalogResolver
+	Counter              RequestCounter
+	DefaultModel         string
+	DefaultModelExplicit bool
+	Messages             http.Handler
+	BeforeStatus         func(context.Context) error
 }
 
 // Handler serves the Anthropic-compatible loopback surface.
 type Handler struct {
-	version      string
-	status       *clodexstatus.State
-	catalog      CatalogResolver
-	counter      RequestCounter
-	defaultModel string
-	messages     http.Handler
-	beforeStatus func(context.Context) error
+	version              string
+	status               *clodexstatus.State
+	catalog              CatalogResolver
+	counter              RequestCounter
+	defaultModel         string
+	defaultModelExplicit bool
+	messages             http.Handler
+	beforeStatus         func(context.Context) error
 }
 
 // New validates every shipping dependency before exposing an HTTP handler.
@@ -81,7 +84,8 @@ func New(options Options) (*Handler, error) {
 	options.Status.SetVersion(options.Version)
 	return &Handler{
 		version: options.Version, status: options.Status, catalog: options.Catalog,
-		counter: options.Counter, defaultModel: options.DefaultModel, messages: options.Messages, beforeStatus: options.BeforeStatus,
+		counter: options.Counter, defaultModel: options.DefaultModel, defaultModelExplicit: options.DefaultModelExplicit,
+		messages: options.Messages, beforeStatus: options.BeforeStatus,
 	}, nil
 }
 
@@ -132,6 +136,12 @@ func (handler *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Requ
 		defer end()
 		handler.messages.ServeHTTP(writer, request)
 	default:
+		if id, ok := strings.CutPrefix(request.URL.Path, "/v1/models/"); ok && id != "" && !strings.Contains(id, "/") {
+			if allowMethod(writer, request, http.MethodGet, http.MethodHead) {
+				handler.getModel(writer, request, id)
+			}
+			return
+		}
 		handler.writeNotFound(writer, request.Method == http.MethodHead)
 	}
 }
@@ -156,6 +166,24 @@ func (handler *Handler) models(writer http.ResponseWriter, request *http.Request
 	handler.writeJSON(writer, http.StatusOK, list, request.Method == http.MethodHead)
 }
 
+func (handler *Handler) getModel(writer http.ResponseWriter, request *http.Request, id string) {
+	head := request.Method == http.MethodHead
+	resolution, err := handler.resolveCatalog(request.Context())
+	if err != nil {
+		handler.writeJSON(writer, http.StatusServiceUnavailable, anthropic.ErrorResponse{
+			Type: "error", Error: anthropic.ErrorDetail{Type: "api_error", Message: redact.Text(err.Error())},
+		}, head)
+		return
+	}
+	models := expandModels(resolution.Catalog)
+	index := modelIndex(models, id)
+	if index < 0 {
+		handler.writeNotFound(writer, head)
+		return
+	}
+	handler.writeJSON(writer, http.StatusOK, models[index], head)
+}
+
 func (handler *Handler) countTokens(writer http.ResponseWriter, request *http.Request) {
 	decoded, err := anthropic.DecodeCountTokensRequest(request.Body)
 	if err != nil {
@@ -172,7 +200,12 @@ func (handler *Handler) countTokens(writer http.ResponseWriter, request *http.Re
 		handler.writeError(writer, http.StatusInternalServerError, "api_error", redact.Text(err.Error()))
 		return
 	}
-	prepared, err := requestprep.Prepare(resolution.Catalog, decoded, handler.defaultModel, session.ThreadID)
+	defaultModel, err := model.ResolveConfiguredDefault(resolution.Catalog, handler.defaultModel, handler.defaultModelExplicit)
+	if err != nil {
+		handler.writeError(writer, http.StatusBadRequest, "invalid_request_error", redact.Text(err.Error()))
+		return
+	}
+	prepared, err := requestprep.Prepare(resolution.Catalog, decoded, defaultModel, session.ThreadID)
 	if err != nil {
 		handler.writeError(writer, http.StatusBadRequest, "invalid_request_error", redact.Text(err.Error()))
 		return

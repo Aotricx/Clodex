@@ -559,7 +559,7 @@ func TestCoordinatorCoalesceCleansUpAfterLeaderPanic(t *testing.T) {
 	leaderRecovered := make(chan any, 1)
 	go func() {
 		defer func() { leaderRecovered <- recover() }()
-		_, _ = coordinator.coalesce(context.Background(), func() (Credentials, error) {
+		_, _ = coordinator.coalesce(context.Background(), "", func() (Credentials, error) {
 			close(operationStarted)
 			<-panicLeader
 			panic("synthetic refresh panic")
@@ -570,7 +570,7 @@ func TestCoordinatorCoalesceCleansUpAfterLeaderPanic(t *testing.T) {
 	waiterContext := newObservedCancelContext(context.Background())
 	waiterResult := make(chan error, 1)
 	go func() {
-		_, err := coordinator.coalesce(waiterContext, func() (Credentials, error) {
+		_, err := coordinator.coalesce(waiterContext, "", func() (Credentials, error) {
 			return Credentials{}, errors.New("waiter unexpectedly became leader")
 		})
 		waiterResult <- err
@@ -595,7 +595,7 @@ func TestCoordinatorCoalesceCleansUpAfterLeaderPanic(t *testing.T) {
 	nextContext := newObservedCancelContext(context.Background())
 	nextResult := make(chan error, 1)
 	go func() {
-		_, err := coordinator.coalesce(nextContext, func() (Credentials, error) {
+		_, err := coordinator.coalesce(nextContext, "", func() (Credentials, error) {
 			return Credentials{}, nil
 		})
 		nextResult <- err
@@ -847,6 +847,85 @@ func TestCoordinatorEnsureSkipsRefreshWhenDiskRotatedUnderLock(t *testing.T) {
 		if got := info.Mode().Perm(); got != 0o600 {
 			t.Fatalf("lock file mode = %04o, want 0600", got)
 		}
+	}
+}
+
+func TestRecover401RefreshesWhenCoalescedEnsureReturnsFailedToken(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC()
+	path, file := writeRefreshAuth(t, now, now.Add(-9*24*time.Hour))
+	held, err := lockAuth(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Unlock()
+
+	newAccess := syntheticJWT(t, map[string]any{"exp": now.Add(time.Hour).Unix(), "authority": true})
+	var calls atomic.Int64
+	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		writeOAuthTokens(t, w, oauth.TokenSet{AccessToken: newAccess})
+	}))
+	defer issuer.Close()
+	coordinator := &Coordinator{
+		Store: &Store{Path: path},
+		OAuth: &oauth.Client{Issuer: issuer.URL, HTTPClient: issuer.Client()},
+		Now:   func() time.Time { return now },
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	ensureContext := newObservedCancelContext(ctx)
+	defer ensureContext.cancel()
+	ensureDone := make(chan error, 1)
+	go func() {
+		_, err := coordinator.Ensure(ensureContext)
+		ensureDone <- err
+	}()
+	select {
+	case <-ensureContext.doneObserved:
+	case <-ctx.Done():
+		t.Fatal("Ensure did not wait for the auth lock")
+	}
+
+	forceContext := newObservedCancelContext(ctx)
+	defer forceContext.cancel()
+	type result struct {
+		credentials Credentials
+		err         error
+	}
+	forceDone := make(chan result, 1)
+	go func() {
+		credentials, err := coordinator.Recover401(forceContext, file.Tokens.AccessToken)
+		forceDone <- result{credentials: credentials, err: err}
+	}()
+	select {
+	case <-forceContext.doneObserved:
+	case <-ctx.Done():
+		t.Fatal("Recover401 did not join the Ensure flight")
+	}
+
+	// An external process advances the timestamp without rotating the rejected
+	// token. Ensure can skip refresh, but Recover401 must still refresh.
+	file.LastRefresh = now
+	writeFileValue(t, path, file)
+	if err := held.Unlock(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-ensureDone:
+		if err != nil {
+			t.Fatalf("Ensure: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("Ensure did not finish")
+	}
+	select {
+	case got := <-forceDone:
+		if got.err != nil || got.credentials.AccessToken() != newAccess || calls.Load() != 1 {
+			t.Fatalf("Recover401 did not refresh the rejected credential: err=%v, authority calls=%d", got.err, calls.Load())
+		}
+	case <-ctx.Done():
+		t.Fatal("Recover401 did not finish")
 	}
 }
 

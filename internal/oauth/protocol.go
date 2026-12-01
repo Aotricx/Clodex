@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -27,6 +28,7 @@ const (
 	defaultOriginator     = "codex_cli_rs"
 	defaultDeviceTimeout  = 15 * time.Minute
 	maxErrorBodyBytes     = 4096
+	maxResponseBytes      = 1 << 20
 	defaultHTTPTimeout    = 30 * time.Second
 )
 
@@ -219,6 +221,9 @@ func (c *Client) StartDevice(ctx context.Context) (DeviceCode, error) {
 	if response.Interval == 0 {
 		return DeviceCode{}, errors.New("device-code response interval must be positive")
 	}
+	if uint64(response.Interval) > uint64(math.MaxInt64/int64(time.Second)) {
+		return DeviceCode{}, errors.New("device-code response interval is too large")
+	}
 	issuer := strings.TrimRight(c.issuer(), "/")
 	return DeviceCode{
 		VerificationURI: issuer + "/codex/device",
@@ -229,6 +234,9 @@ func (c *Client) StartDevice(ctx context.Context) (DeviceCode, error) {
 }
 
 func (c *Client) PollDevice(ctx context.Context, device DeviceCode) (TokenSet, error) {
+	if ctx == nil {
+		return TokenSet{}, errors.New("device polling context is nil")
+	}
 	if device.Interval <= 0 {
 		return TokenSet{}, errors.New("device polling interval must be positive")
 	}
@@ -237,34 +245,47 @@ func (c *Client) PollDevice(ctx context.Context, device DeviceCode) (TokenSet, e
 	if timeout <= 0 {
 		timeout = defaultDeviceTimeout
 	}
+	timeoutErr := fmt.Errorf("device auth timed out after %s: %w", timeout, context.DeadlineExceeded)
+	ctx, cancel := context.WithTimeoutCause(ctx, timeout, timeoutErr)
+	defer cancel()
 	deadline := start.Add(timeout)
 	interval := device.Interval
 
 	for {
 		if err := ctx.Err(); err != nil {
-			return TokenSet{}, err
+			return TokenSet{}, context.Cause(ctx)
 		}
 		if !c.now()().Before(deadline) {
-			return TokenSet{}, errors.New("device auth timed out after 15 minutes")
+			return TokenSet{}, timeoutErr
 		}
 		response, pending, err := c.pollDeviceOnce(ctx, device)
+		if ctx.Err() != nil {
+			return TokenSet{}, context.Cause(ctx)
+		}
 		if err != nil {
 			return TokenSet{}, err
 		}
 		if !pending {
 			redirectURI := strings.TrimRight(c.issuer(), "/") + "/deviceauth/callback"
-			return c.ExchangeCode(ctx, response.AuthorizationCode, redirectURI, PKCE{
+			tokens, err := c.ExchangeCode(ctx, response.AuthorizationCode, redirectURI, PKCE{
 				Verifier:  response.CodeVerifier,
 				Challenge: response.CodeChallenge,
 			})
+			if ctx.Err() != nil {
+				return TokenSet{}, context.Cause(ctx)
+			}
+			return tokens, err
 		}
 
 		remaining := deadline.Sub(c.now()())
 		if remaining <= 0 {
-			return TokenSet{}, errors.New("device auth timed out after 15 minutes")
+			return TokenSet{}, timeoutErr
 		}
 		sleepFor := min(interval, remaining)
 		if err := c.sleep()(ctx, sleepFor); err != nil {
+			if ctx.Err() != nil {
+				return TokenSet{}, context.Cause(ctx)
+			}
 			return TokenSet{}, err
 		}
 	}
@@ -337,18 +358,14 @@ func (c *Client) doJSON(req *http.Request, target any, secrets ...string) error 
 }
 
 func decodeJSON(r io.Reader, target any) error {
-	decoder := json.NewDecoder(io.LimitReader(r, 1<<20))
-	if err := decoder.Decode(target); err != nil {
+	data, err := io.ReadAll(io.LimitReader(r, maxResponseBytes+1))
+	if err != nil {
 		return err
 	}
-	var trailing any
-	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		if err == nil {
-			return errors.New("trailing JSON value")
-		}
-		return err
+	if len(data) > maxResponseBytes {
+		return errors.New("OAuth response is too large")
 	}
-	return nil
+	return json.Unmarshal(data, target)
 }
 
 func newHTTPError(resp *http.Response, secrets ...string) *HTTPError {

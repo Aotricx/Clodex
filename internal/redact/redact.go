@@ -168,7 +168,7 @@ func Text(source string) string {
 	return redactJWTs(redacted)
 }
 
-// SSE redacts every SSE line while preserving fields, blank event delimiters,
+// SSE redacts each SSE frame while preserving fields, blank event delimiters,
 // and the input's exact LF or CRLF framing.
 func SSE(source []byte) []byte {
 	if len(source) == 0 {
@@ -177,24 +177,16 @@ func SSE(source []byte) []byte {
 
 	var output bytes.Buffer
 	output.Grow(len(source))
-	for offset := 0; offset < len(source); {
-		remainder := source[offset:]
-		newline := bytes.IndexByte(remainder, '\n')
-		if newline < 0 {
-			output.Write(redactSSELine(remainder))
-			break
+	frameStart, offset := 0, 0
+	for line := range bytes.Lines(source) {
+		if bytes.Equal(line, []byte("\n")) || bytes.Equal(line, []byte("\r\n")) {
+			redactSSEFrame(&output, source[frameStart:offset])
+			output.Write(line)
+			frameStart = offset + len(line)
 		}
-
-		line := remainder[:newline]
-		if bytes.HasSuffix(line, []byte{'\r'}) {
-			output.Write(redactSSELine(line[:len(line)-1]))
-			output.WriteString("\r\n")
-		} else {
-			output.Write(redactSSELine(line))
-			output.WriteByte('\n')
-		}
-		offset += newline + 1
+		offset += len(line)
 	}
+	redactSSEFrame(&output, source[frameStart:])
 	return output.Bytes()
 }
 
@@ -223,33 +215,57 @@ func redactJSONValue(value any) any {
 	}
 }
 
-func redactSSELine(line []byte) []byte {
-	colon := bytes.IndexByte(line, ':')
-	if colon < 0 || string(line[:colon]) != "data" {
-		return []byte(Text(string(line)))
+func redactSSEFrame(output *bytes.Buffer, frame []byte) {
+	var joined bytes.Buffer
+	dataLines := 0
+	for line := range bytes.Lines(frame) {
+		if prefix := sseDataPrefix(line); prefix > 0 {
+			if dataLines > 0 {
+				joined.WriteByte('\n')
+			}
+			joined.Write(trimSSELineEnding(line[prefix:]))
+			dataLines++
+		}
 	}
+	var payload []byte
+	if dataLines > 0 {
+		trimmed := bytes.TrimSpace(joined.Bytes())
+		structured := bytes.HasPrefix(trimmed, []byte("{")) ||
+			(bytes.HasPrefix(trimmed, []byte("[")) && !bytes.Equal(trimmed, []byte("[DONE]")))
+		switch {
+		case json.Valid(joined.Bytes()):
+			payload, _ = JSON(joined.Bytes())
+		case dataLines > 1 || structured:
+			payload = []byte(Marker)
+		default:
+			payload = []byte(Text(joined.String()))
+		}
+	}
+	for line := range bytes.Lines(frame) {
+		prefix := sseDataPrefix(line)
+		if prefix == 0 {
+			output.WriteString(Text(string(line)))
+			continue
+		}
+		output.Write(line[:prefix])
+		output.Write(payload)
+		output.Write(line[len(trimSSELineEnding(line)):])
+		payload = nil
+	}
+}
 
-	prefixEnd := colon + 1
-	if prefixEnd < len(line) && line[prefixEnd] == ' ' {
-		prefixEnd++
+func sseDataPrefix(line []byte) int {
+	if bytes.HasPrefix(line, []byte("data: ")) {
+		return len("data: ")
 	}
-	prefix := line[:prefixEnd]
-	payload := line[prefixEnd:]
-	if !json.Valid(payload) {
-		redacted := make([]byte, 0, len(line))
-		redacted = append(redacted, prefix...)
-		redacted = append(redacted, Text(string(payload))...)
-		return redacted
+	if bytes.HasPrefix(line, []byte("data:")) {
+		return len("data:")
 	}
+	return 0
+}
 
-	redactedJSON, err := JSON(payload)
-	if err != nil {
-		return []byte(Text(string(line)))
-	}
-	redacted := make([]byte, 0, len(prefix)+len(redactedJSON))
-	redacted = append(redacted, prefix...)
-	redacted = append(redacted, redactedJSON...)
-	return redacted
+func trimSSELineEnding(line []byte) []byte {
+	return bytes.TrimSuffix(bytes.TrimSuffix(line, []byte{'\n'}), []byte{'\r'})
 }
 
 func redactJWTs(source string) string {

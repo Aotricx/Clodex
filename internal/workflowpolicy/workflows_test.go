@@ -90,6 +90,7 @@ func TestTestWorkflowCarriesQualityNativeAndSixTargetGates(t *testing.T) {
 		"darwin amd64", "darwin arm64", "linux amd64", "linux arm64", "windows amd64", "windows arm64",
 		"macos-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm",
 		"github.ref == 'refs/heads/main'", "startsWith(github.ref, 'refs/tags/')",
+		"github.event.pull_request.head.repo.full_name == github.repository",
 	} {
 		if !strings.Contains(contents, required) {
 			t.Errorf("test.yml missing %q", required)

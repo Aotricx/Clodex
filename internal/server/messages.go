@@ -33,22 +33,24 @@ const defaultHeartbeatInterval = 10 * time.Second
 
 // MessagesOptions contains dependencies for the concrete Messages pipeline.
 type MessagesOptions struct {
-	Catalog      CatalogResolver
-	Status       *clodexstatus.State
-	DefaultModel string
-	Engine       *engine.Engine
-	Random       io.Reader
+	Catalog              CatalogResolver
+	Status               *clodexstatus.State
+	DefaultModel         string
+	DefaultModelExplicit bool
+	Engine               *engine.Engine
+	Random               io.Reader
 }
 
 // MessagesService decodes, prepares, executes, and renders one Messages turn.
 type MessagesService struct {
-	catalog           CatalogResolver
-	status            *clodexstatus.State
-	defaultModel      string
-	engine            *engine.Engine
-	random            io.Reader
-	randomMu          sync.Mutex
-	heartbeatInterval time.Duration
+	catalog              CatalogResolver
+	status               *clodexstatus.State
+	defaultModel         string
+	defaultModelExplicit bool
+	engine               *engine.Engine
+	random               io.Reader
+	randomMu             sync.Mutex
+	heartbeatInterval    time.Duration
 	// now is the timing clock; nil means time.Now. Injectable so timing
 	// tests can step it deterministically.
 	now func() time.Time
@@ -96,7 +98,8 @@ func NewMessages(options MessagesOptions) (*MessagesService, error) {
 	}
 	service := &MessagesService{
 		catalog: options.Catalog, status: options.Status, defaultModel: options.DefaultModel,
-		engine: options.Engine, random: random, heartbeatInterval: defaultHeartbeatInterval,
+		defaultModelExplicit: options.DefaultModelExplicit,
+		engine:               options.Engine, random: random, heartbeatInterval: defaultHeartbeatInterval,
 	}
 	service.syncRetryStatus()
 	return service, nil
@@ -122,7 +125,12 @@ func (service *MessagesService) ServeHTTP(writer http.ResponseWriter, request *h
 		writeError(writer, http.StatusInternalServerError, "api_error", redact.Text(err.Error()))
 		return
 	}
-	prepared, err := requestprep.Prepare(resolution.Catalog, decoded, service.defaultModel, session.ThreadID)
+	defaultModel, err := model.ResolveConfiguredDefault(resolution.Catalog, service.defaultModel, service.defaultModelExplicit)
+	if err != nil {
+		writeError(writer, http.StatusBadRequest, "invalid_request_error", redact.Text(err.Error()))
+		return
+	}
+	prepared, err := requestprep.Prepare(resolution.Catalog, decoded, defaultModel, session.ThreadID)
 	if err != nil {
 		writeError(writer, http.StatusBadRequest, "invalid_request_error", redact.Text(err.Error()))
 		return

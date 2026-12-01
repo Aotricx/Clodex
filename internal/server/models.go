@@ -74,7 +74,8 @@ func ListModels(cat catalog.Catalog, query url.Values) (ModelList, error) {
 			candidates = candidates[:limit]
 		}
 	}
-	data := append([]Model(nil), candidates...)
+	data := make([]Model, len(candidates))
+	copy(data, candidates)
 	result := ModelList{Data: data, HasMore: hasMore}
 	if len(data) > 0 {
 		result.FirstID = data[0].ID

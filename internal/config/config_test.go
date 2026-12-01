@@ -12,7 +12,7 @@ import (
 func TestLoadServeDefaults(t *testing.T) {
 	want := Config{
 		Port:                    8484,
-		Model:                   "gpt-6.1-sol:medium",
+		Model:                   "gpt-6.2-sol:medium",
 		SmallFastModel:          "gpt-6-luna:low",
 		DebugWire:               false,
 		EmptyCompletionRetries:  10,
@@ -46,8 +46,8 @@ func TestLoadServeEnvironmentOverrides(t *testing.T) {
 		want  func(*Config)
 	}{
 		{name: "port integer", key: "CLODEX_PORT", value: "9494", want: func(c *Config) { c.Port = 9494 }},
-		{name: "model string is trimmed", key: "CLODEX_MODEL", value: "  gpt-custom:high  ", want: func(c *Config) { c.Model = "gpt-custom:high" }},
-		{name: "small model string is trimmed", key: "CLODEX_SMALL_FAST_MODEL", value: "  gpt-small:low  ", want: func(c *Config) { c.SmallFastModel = "gpt-small:low" }},
+		{name: "model string is trimmed", key: "CLODEX_MODEL", value: "  gpt-custom:high  ", want: func(c *Config) { c.Model, c.ModelExplicit = "gpt-custom:high", true }},
+		{name: "small model string is trimmed", key: "CLODEX_SMALL_FAST_MODEL", value: "  gpt-small:low  ", want: func(c *Config) { c.SmallFastModel, c.SmallFastModelExplicit = "gpt-small:low", true }},
 		{name: "debug boolean", key: "CLODEX_DEBUG_WIRE", value: "TRUE", want: func(c *Config) { c.DebugWire = true }},
 		{name: "empty retries integer", key: "CLODEX_EMPTY_RETRIES", value: "12", want: func(c *Config) { c.EmptyCompletionRetries = 12 }},
 		{name: "transient retries integer", key: "CLODEX_TRANSIENT_RETRIES", value: "4", want: func(c *Config) { c.TransientRetries = 4 }},

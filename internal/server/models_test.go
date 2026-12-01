@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"net/url"
 	"testing"
@@ -9,6 +10,19 @@ import (
 	"github.com/Aotricx/Clodex/internal/catalog"
 	"github.com/Aotricx/Clodex/internal/model"
 )
+
+func TestListModelsSerializesEmptyPageAsArray(t *testing.T) {
+	cat := catalog.Catalog{Models: []catalog.Model{{Slug: "gpt-test"}}}
+	last := model.ClaudeCarrierID("gpt-test")
+	page, err := ListModels(cat, url.Values{"after_id": {last}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(page)
+	if err != nil || string(body) != `{"data":[],"has_more":false}` {
+		t.Fatalf("empty page = %s, error = %v", body, err)
+	}
+}
 
 func TestListModelsExposesEveryCatalogEffortAndFastVariant(t *testing.T) {
 	cat := catalog.Catalog{Models: []catalog.Model{{

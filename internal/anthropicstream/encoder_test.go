@@ -151,8 +151,8 @@ func TestEncoderStopMatchAlignsDroppedBlocksWithApplyStops(t *testing.T) {
 		if !strings.Contains(stream, `"text":"hello "`) || !strings.Contains(stream, `"stop_reason":"stop_sequence","stop_sequence":"END"`) {
 			t.Fatalf("stream = %s", stream)
 		}
-		if !strings.Contains(stream, frame("content_block_stop", `{"type":"content_block_stop","index":1}`)) {
-			t.Fatalf("stream missing content_block_stop for remaining open tool: %s", stream)
+		if strings.Contains(stream, `"index":1`) {
+			t.Fatalf("stream emitted part of the dropped tool: %s", stream)
 		}
 		if !strings.Contains(stream, frame("content_block_stop", `{"type":"content_block_stop","index":0}`)) {
 			t.Fatalf("stream missing matching text stop: %s", stream)
@@ -190,6 +190,58 @@ func TestEncoderStopMatchAlignsDroppedBlocksWithApplyStops(t *testing.T) {
 			t.Fatalf("stream = %s", stream)
 		}
 	})
+}
+
+func TestEncoderUsesFirstTextBlockWithAStopEvenWhenEventsInterleave(t *testing.T) {
+	stops := []string{"ENDING", "END", "NEXT"}
+	var output bytes.Buffer
+	encoder, err := New(&output, Options{MessageID: "m", Model: "gpt", StopSequences: stops})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []reducer.Event{
+		{Kind: reducer.KindContentStart, Index: 0, Block: reducer.ContentBlock{Type: reducer.BlockText}},
+		{Kind: reducer.KindContentDelta, Index: 0, Delta: reducer.Delta{Type: reducer.DeltaText, Text: "first END"}},
+		{Kind: reducer.KindContentStart, Index: 1, Block: reducer.ContentBlock{Type: reducer.BlockText}},
+		{Kind: reducer.KindContentDelta, Index: 1, Delta: reducer.Delta{Type: reducer.DeltaText, Text: "second NEXT"}},
+		{Kind: reducer.KindContentStop, Index: 1},
+		{Kind: reducer.KindContentStop, Index: 0},
+		{Kind: reducer.KindTerminal, Terminal: &reducer.Terminal{StopReason: reducer.StopEndTurn}},
+	} {
+		if err := encoder.Encode(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stream := output.String()
+	if encoder.MatchedStop() != "END" || strings.Contains(stream, "second") || strings.Contains(stream, `"index":1`) {
+		t.Fatalf("stream did not stop at the first text block: %s", stream)
+	}
+}
+
+func TestEncoderDrainsDeferredBlocksAfterUnmatchedText(t *testing.T) {
+	var output bytes.Buffer
+	encoder, err := New(&output, Options{MessageID: "m", Model: "gpt", StopSequences: []string{"END"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []reducer.Event{
+		{Kind: reducer.KindContentStart, Index: 0, Block: reducer.ContentBlock{Type: reducer.BlockText}},
+		{Kind: reducer.KindContentDelta, Index: 0, Delta: reducer.Delta{Type: reducer.DeltaText, Text: "prefix EN"}},
+		{Kind: reducer.KindContentStart, Index: 1, Block: reducer.ContentBlock{Type: reducer.BlockToolUse, ID: "call_1", Name: "lookup"}},
+		{Kind: reducer.KindContentDelta, Index: 1, Delta: reducer.Delta{Type: reducer.DeltaInputJSON, Text: `{"q":1}`}},
+		{Kind: reducer.KindContentStop, Index: 1},
+		{Kind: reducer.KindContentStop, Index: 0},
+		{Kind: reducer.KindTerminal, Terminal: &reducer.Terminal{StopReason: reducer.StopToolUse}},
+	} {
+		if err := encoder.Encode(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stream := output.String()
+	if encoder.MatchedStop() != "" || !strings.Contains(stream, `"partial_json":"{\"q\":1}"`) || !strings.Contains(stream, `"text":"EN"`) {
+		t.Fatalf("stream did not preserve text and full tool arguments: %s", stream)
+	}
+	assertFrameOrder(t, stream, "message_start", "content_block_start", "content_block_delta", "content_block_delta", "content_block_stop", "content_block_start", "content_block_delta", "content_block_stop", "message_delta", "message_stop")
 }
 
 func TestEncoderKeepsEarlierDeltasAfterStopMatch(t *testing.T) {
