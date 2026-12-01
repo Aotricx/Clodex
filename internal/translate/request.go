@@ -145,6 +145,7 @@ func TranslateRequest(req *anthropic.MessageRequest, selection model.Selection, 
 		Reasoning:         reasoning,
 		ServiceTier:       selection.ServiceTier,
 		PromptCacheKey:    t.promptCacheKey(req),
+		Text:              t.outputConfig(req.OutputConfig),
 	}
 	// The backend rejects the Responses Lite path outright unless
 	// parallel_tool_calls is false ("X-OpenAI-Internal-Codex-Responses-Lite
@@ -170,6 +171,24 @@ func TranslateRequest(req *anthropic.MessageRequest, selection model.Selection, 
 		Warnings:      append([]Warning(nil), t.warnings...),
 		Accounting:    t.account,
 	}, nil
+}
+
+func (t *translator) outputConfig(config *anthropic.OutputConfig) *codexwire.TextControls {
+	if config == nil {
+		return nil
+	}
+	t.warnUnknownFields(config.Raw, WarningUnknownRequestField, "effort", "format")
+	if config.Effort != "" {
+		t.mapped()
+	}
+	if config.Format == nil {
+		return nil
+	}
+	t.mapped()
+	t.warnUnknownFields(config.Format.Raw, WarningUnknownRequestField, "type", "schema")
+	return &codexwire.TextControls{
+		Format: &codexwire.JSONSchemaFormat{Strict: true, Schema: cloneRaw(config.Format.Schema)},
+	}
 }
 
 func (t *translator) mapped() {
@@ -225,11 +244,11 @@ func (t *translator) tools(source []anthropic.Tool) []codexwire.Tool {
 	for _, tool := range source {
 		if !tool.Unknown {
 			t.mapped()
-			t.warnUnknownToolFields(tool.Raw, "type", "name", "description", "input_schema", "cache_control")
+			t.warnUnknownToolFields(tool.Raw, "type", "name", "description", "input_schema", "strict", "cache_control")
 			out = append(out, codexwire.FunctionTool{
 				Name:        tool.Name,
 				Description: tool.Description,
-				Strict:      false,
+				Strict:      tool.Strict,
 				Parameters:  cloneRaw(tool.InputSchema),
 			})
 			continue
@@ -473,6 +492,8 @@ func (t *translator) userMessage(out *[]codexwire.InputItem, blocks []anthropic.
 			t.mapped()
 			t.warnUnknownBlockFields(block.Raw, "type", "source", "title", "cache_control")
 			parts = append(parts, t.document(block.Document))
+		case block.SearchResult != nil:
+			parts = append(parts, t.searchResult(block))
 		case block.ToolResult != nil:
 			t.mapped()
 			t.warnUnknownBlockFields(block.Raw, "type", "tool_use_id", "content", "is_error", "cache_control")
@@ -570,6 +591,8 @@ func (t *translator) toolResult(result *anthropic.ToolResultBlock) codexwire.Fun
 			t.mapped()
 			t.warnUnknownBlockFields(block.Raw, "type", "source", "title", "cache_control")
 			items = append(items, t.document(block.Document))
+		case block.SearchResult != nil:
+			items = append(items, t.searchResult(block))
 		default:
 			t.warn(WarningUnknownContentBlock)
 		}
@@ -591,6 +614,16 @@ func (t *translator) image(image *anthropic.ImageBlock) codexwire.InputImage {
 		imageURL = "data:" + image.Source.MediaType + ";base64," + image.Source.Data
 	}
 	return codexwire.InputImage{ImageURL: imageURL, Detail: codexwire.ImageDetailAuto}
+}
+
+func (t *translator) searchResult(block anthropic.ContentBlock) codexwire.InputText {
+	t.mapped()
+	// Citation generation has no equivalent on Codex input text. The usual
+	// unknown-field warning accounts for a requested citation configuration.
+	t.warnUnknownBlockFields(block.Raw, "type", "source", "title", "content", "cache_control")
+	result := block.SearchResult
+	text := t.instructions(result.Content)
+	return codexwire.InputText{Text: "Title: " + result.Title + "\nSource: " + result.Source + "\n\n" + text}
 }
 
 func (t *translator) document(document *anthropic.DocumentBlock) codexwire.InputFile {

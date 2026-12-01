@@ -19,6 +19,35 @@ import (
 
 type catalogResolverFunc func(context.Context) (catalog.Resolution, error)
 
+func TestHandlerGetsCatalogModelByID(t *testing.T) {
+	handler, _ := testHandler(t, nil)
+	for _, test := range []struct {
+		method, id string
+		status     int
+	}{
+		{http.MethodGet, "gpt-6-luna:low", http.StatusOK},
+		{http.MethodHead, "gpt-6-luna:low", http.StatusOK},
+		{http.MethodGet, "gpt-missing", http.StatusNotFound},
+		{http.MethodPost, "gpt-6-luna:low", http.StatusMethodNotAllowed},
+	} {
+		request := httptest.NewRequest(test.method, "/v1/models/"+test.id, nil)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != test.status {
+			t.Fatalf("%s %s status = %d, want %d", test.method, test.id, response.Code, test.status)
+		}
+		if test.method == http.MethodHead && response.Body.Len() != 0 {
+			t.Fatalf("HEAD response body is not empty")
+		}
+		if test.method == http.MethodGet && test.status == http.StatusOK {
+			var got Model
+			if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil || got.ID != test.id || got.Type != "model" {
+				t.Fatalf("model = %+v, error = %v", got, err)
+			}
+		}
+	}
+}
+
 func (f catalogResolverFunc) Resolve(ctx context.Context) (catalog.Resolution, error) {
 	return f(ctx)
 }

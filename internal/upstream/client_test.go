@@ -1,6 +1,7 @@
 package upstream
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -291,6 +292,26 @@ func TestClientDumpsSemanticRetryWirePairWithoutDebugMode(t *testing.T) {
 		if !strings.Contains(string(dump), marker) {
 			t.Errorf("semantic retry dump missing %q: %s", marker, dump)
 		}
+	}
+}
+
+func TestWireDumpOmitsTruncatedResponseBody(t *testing.T) {
+	client := &Client{DumpDir: t.TempDir()}
+	response := &http.Response{StatusCode: http.StatusBadGateway, Header: http.Header{"Content-Type": {"application/json"}}}
+	raw := []byte(`{"encrypted_content":"synthetic-ciphertext`)
+	if err := client.writeDump(nil, nil, response, raw, true); err != nil {
+		t.Fatal(err)
+	}
+	files, err := filepath.Glob(filepath.Join(client.DumpDir, "*.wire.json"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("dump count = %d, error = %v", len(files), err)
+	}
+	dump, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(dump, []byte("synthetic-ciphertext")) || !bytes.Contains(dump, []byte(`"body_truncated": true`)) {
+		t.Fatal("truncated dump contains unredacted content or lacks truncation metadata")
 	}
 }
 

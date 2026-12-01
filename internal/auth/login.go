@@ -21,7 +21,7 @@ func (s *Store) SaveLogin(tokens oauth.TokenSet, now time.Time) (*File, error) {
 		return nil, err
 	}
 
-	return s.UpdateAtomically(func(current *File) error {
+	return s.updateAtomically(true, func(current *File) error {
 		current.AuthMode = "chatgpt"
 		current.OpenAIAPIKey = nil
 		current.Tokens.IDToken = tokens.IDToken

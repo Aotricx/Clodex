@@ -29,7 +29,11 @@ func Prepare(cat catalog.Catalog, req *anthropic.MessageRequest, defaultModel, p
 	if req.Thinking != nil && req.Thinking.BudgetTokens > 0 {
 		thinkingBudget = boundedInt(req.Thinking.BudgetTokens)
 	}
-	selection, err := model.Resolve(cat, req.Model, defaultModel, thinkingBudget)
+	effort := ""
+	if req.OutputConfig != nil {
+		effort = req.OutputConfig.Effort
+	}
+	selection, err := model.ResolveWithEffort(cat, req.Model, defaultModel, effort, thinkingBudget)
 	if err != nil {
 		return Prepared{}, fmt.Errorf("prepare request: resolve model: %w", err)
 	}

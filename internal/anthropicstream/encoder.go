@@ -42,8 +42,9 @@ type Encoder struct {
 	started  bool
 	finished bool
 	matched  string
-	matchAt  int
 	open     map[int]*openBlock
+	next     int
+	deferred map[int][]reducer.Event
 }
 
 // New constructs a stream encoder without writing headers or frames.
@@ -73,6 +74,63 @@ func (e *Encoder) Encode(event reducer.Event) error {
 	if e.finished {
 		return ErrStreamFinished
 	}
+	if len(e.stops) > 0 {
+		switch event.Kind {
+		case reducer.KindContentStart, reducer.KindContentDelta, reducer.KindContentStop:
+			return e.encodeWithStops(event)
+		case reducer.KindTerminal:
+			if len(e.deferred) != 0 {
+				return fmt.Errorf("%w: terminal with deferred content blocks", ErrInvalidEvent)
+			}
+		}
+	}
+	return e.encode(event)
+}
+
+// With stop sequences, deliver blocks in reducer index order so a match can
+// discard all subsequent blocks before any part of them reaches the client.
+func (e *Encoder) encodeWithStops(event reducer.Event) error {
+	if event.Index > e.next {
+		if e.matched == "" {
+			if e.deferred == nil {
+				e.deferred = make(map[int][]reducer.Event)
+			}
+			e.deferred[event.Index] = append(e.deferred[event.Index], event)
+		}
+		return nil
+	}
+	if e.matched != "" && event.Kind != reducer.KindContentStop {
+		return nil
+	}
+	if err := e.encode(event); err != nil || event.Kind != reducer.KindContentStop {
+		return err
+	}
+	for e.matched == "" {
+		e.next++
+		pending := e.deferred[e.next]
+		if len(pending) == 0 {
+			return nil
+		}
+		delete(e.deferred, e.next)
+		for _, queued := range pending {
+			if e.matched != "" && queued.Kind != reducer.KindContentStop {
+				continue
+			}
+			if err := e.encode(queued); err != nil {
+				return err
+			}
+		}
+		if pending[len(pending)-1].Kind != reducer.KindContentStop {
+			break
+		}
+	}
+	if e.matched != "" {
+		e.deferred = nil
+	}
+	return nil
+}
+
+func (e *Encoder) encode(event reducer.Event) error {
 	switch event.Kind {
 	case reducer.KindWarning, reducer.KindRateLimits:
 		return nil
@@ -132,9 +190,6 @@ func (e *Encoder) ensureStart(usage bufferedUsage) error {
 }
 
 func (e *Encoder) contentStart(event reducer.Event) error {
-	if e.matched != "" {
-		return nil
-	}
 	if _, exists := e.open[event.Index]; exists {
 		return fmt.Errorf("%w: content index %d opened twice", ErrInvalidEvent, event.Index)
 	}
@@ -185,13 +240,7 @@ func (e *Encoder) contentStart(event reducer.Event) error {
 func (e *Encoder) contentDelta(event reducer.Event) error {
 	state := e.open[event.Index]
 	if state == nil {
-		if e.matched != "" {
-			return nil
-		}
 		return fmt.Errorf("%w: delta for unopened index %d", ErrInvalidEvent, event.Index)
-	}
-	if e.matched != "" && event.Index >= e.matchAt {
-		return nil
 	}
 	text := event.Delta.Text
 	if event.Delta.Type == reducer.DeltaText {
@@ -202,7 +251,6 @@ func (e *Encoder) contentDelta(event reducer.Event) error {
 		text = result.Text
 		if result.Matched != "" {
 			e.matched = result.Matched
-			e.matchAt = event.Index
 		}
 	}
 	if text == "" {
@@ -251,13 +299,11 @@ func (e *Encoder) emitDelta(index int, deltaType reducer.DeltaType, text string)
 func (e *Encoder) contentStop(event reducer.Event) error {
 	state := e.open[event.Index]
 	if state == nil {
-		if e.matched != "" {
-			return nil
-		}
 		return fmt.Errorf("%w: stop for unopened index %d", ErrInvalidEvent, event.Index)
 	}
 	if state.kind == reducer.BlockText && e.matched == "" {
 		result := state.scanner.Finish()
+		e.matched = result.Matched
 		if result.Text != "" {
 			if err := e.emitDelta(event.Index, reducer.DeltaText, result.Text); err != nil {
 				return err

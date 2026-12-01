@@ -592,6 +592,16 @@ func TestSSERedactsJSONAndPlaintextWhileRetainingFraming(t *testing.T) {
 	}
 }
 
+func TestSSERedactsStructuredFieldsAcrossDataLines(t *testing.T) {
+	input := []byte("event: response.completed\r\ndata: {\r\ndata: \"encrypted_content\":\r\ndata: \"synthetic-ciphertext\",\r\ndata: \"type\":\"response.completed\"}\r\n\r\n")
+	got := SSE(input)
+	if bytes.Contains(got, []byte("synthetic-ciphertext")) ||
+		!bytes.Contains(got, []byte(`"encrypted_content":"<redacted>"`)) ||
+		!reflect.DeepEqual(lineEndings(got), lineEndings(input)) {
+		t.Fatalf("redacted SSE did not preserve sanitized event and framing: %s", got)
+	}
+}
+
 func FuzzJSON(f *testing.F) {
 	for _, seed := range [][]byte{
 		[]byte(`null`),

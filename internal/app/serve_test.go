@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Aotricx/Clodex/internal/auth"
+	"github.com/Aotricx/Clodex/internal/catalog"
 	"github.com/Aotricx/Clodex/internal/config"
 	"github.com/Aotricx/Clodex/internal/retry"
 	clodexstatus "github.com/Aotricx/Clodex/internal/status"
@@ -104,7 +105,7 @@ func TestDefaultPathsUseUserHomeAndCodexInteropFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if paths.Auth != filepath.Join(home, ".codex", "auth.json") || paths.Catalog != filepath.Join(home, ".codex", "models_cache.json") || !strings.Contains(paths.Dump, "clodex") {
+	if paths.Auth != filepath.Join(home, ".codex", "auth.json") || paths.Catalog != filepath.Join(home, ".codex", "models_cache.clodex.json") || !strings.Contains(paths.Dump, "clodex") {
 		t.Fatalf("paths = %#v", paths)
 	}
 	if _, err := DefaultPaths(func() (string, error) { return "", os.ErrNotExist }); err == nil {
@@ -114,13 +115,13 @@ func TestDefaultPathsUseUserHomeAndCodexInteropFiles(t *testing.T) {
 
 func TestDefaultPathsHonorCODEXHOME(t *testing.T) {
 	home := filepath.Join(string(filepath.Separator), "users", "test")
-	codexHome := t.TempDir()
+	codexHome := filepath.Join(t.TempDir(), " codex home ")
 	t.Setenv("CODEX_HOME", codexHome)
 	paths, err := DefaultPaths(func() (string, error) { return home, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if paths.Auth != filepath.Join(codexHome, "auth.json") || paths.Catalog != filepath.Join(codexHome, "models_cache.json") {
+	if paths.Auth != filepath.Join(codexHome, "auth.json") || paths.Catalog != filepath.Join(codexHome, "models_cache.clodex.json") {
 		t.Fatalf("CODEX_HOME paths = %#v", paths)
 	}
 	if paths.Dump != filepath.Join(home, ".clodex", "wire") {
@@ -187,6 +188,47 @@ func TestServeRejectsUnknownSmallFastModelAgainstFallbackCatalog(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		cancel()
 		t.Fatal("Serve did not return")
+	}
+}
+
+func TestServeStartsWithAvailableModelWhenBuiltInDefaultsAreMissing(t *testing.T) {
+	root := t.TempDir()
+	cachePath := filepath.Join(root, "models_cache.clodex.json")
+	models, err := catalog.LoadFallback()
+	if err != nil {
+		t.Fatal(err)
+	}
+	models.Models = []catalog.Model{{
+		Slug: "gpt-available", DefaultReasoningLevel: "medium",
+		SupportedReasoningLevels: []catalog.ReasoningLevel{{Effort: "medium"}},
+		ContextWindow:            128000, MaxContextWindow: 128000, EffectiveContextWindowPercent: 95,
+		InputModalities: []string{"text"}, Visibility: "list",
+	}}
+	models.FetchedAt = time.Now()
+	if err := catalog.Save(cachePath, models); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	ready := make(chan net.Addr, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- Serve(ctx, ServeOptions{
+			Config: testServeConfig(), Version: "test",
+			AuthPath: filepath.Join(root, "auth.json"), CatalogPath: cachePath, DumpDir: filepath.Join(root, "wire"),
+			Ready: func(address net.Addr) { ready <- address },
+		})
+	}()
+	select {
+	case <-ready:
+		cancel()
+	case err := <-done:
+		t.Fatalf("Serve rejected implicit defaults: %v", err)
+	case <-ctx.Done():
+		t.Fatal("Serve did not start")
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("Serve shutdown: %v", err)
 	}
 }
 

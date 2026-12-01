@@ -340,6 +340,14 @@ func (c *Client) writeDump(request *http.Request, requestBody []byte, response *
 		responseHeaders = redact.Headers(response.Header)
 		status = response.StatusCode
 		contentType = response.Header.Get("Content-Type")
+		if status >= 200 && status < 300 && isEventStreamResponse(response) {
+			contentType = "text/event-stream"
+		}
+	}
+	if truncated {
+		// A byte-limited capture can end inside a credential or structured
+		// field. Only complete bodies are safe to pass to the redactor.
+		responseBody = nil
 	}
 
 	record := wireDump{

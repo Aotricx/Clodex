@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Aotricx/Clodex/internal/catalog"
 	"github.com/Aotricx/Clodex/internal/config"
@@ -40,13 +41,16 @@ var claudeEnvironmentKeys = []string{
 	"CLAUDE_CODE_AUTO_COMPACT_WINDOW",
 }
 
-// Dropped so Claude Code cannot bypass the loopback proxy with a real
-// Anthropic key, unix socket, or Bedrock/Vertex cloud backend.
+// Dropped so Claude Code uses the loopback HTTP backend and its context size.
 var removedClaudeEnvironmentKeys = []string{
 	"CLAUDE_CODE_MAX_CONTEXT_TOKENS",
 	"ANTHROPIC_API_KEY",
 	"ANTHROPIC_UNIX_SOCKET",
+	"CLAUDE_CODE_USE_ANTHROPIC_AWS",
+	"CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
 	"CLAUDE_CODE_USE_BEDROCK",
+	"CLAUDE_CODE_USE_FOUNDRY",
+	"CLAUDE_CODE_USE_MANTLE",
 	"CLAUDE_CODE_USE_VERTEX",
 }
 
@@ -55,6 +59,9 @@ type Arguments struct {
 	Model          string
 	SmallFastModel string
 	ClaudeArgs     []string
+
+	modelOverride     bool
+	smallFastOverride bool
 }
 
 // CatalogResolver is implemented by catalog.Manager.
@@ -98,12 +105,14 @@ type Dependencies struct {
 
 // Options supplies configured defaults and bounded proxy-start timing.
 type Options struct {
-	Port           int
-	Model          string
-	SmallFastModel string
-	ReadyTimeout   time.Duration
-	ProbeInterval  time.Duration
-	Dependencies   Dependencies
+	Port                   int
+	Model                  string
+	ModelExplicit          bool
+	SmallFastModel         string
+	SmallFastModelExplicit bool
+	ReadyTimeout           time.Duration
+	ProbeInterval          time.Duration
+	Dependencies           Dependencies
 }
 
 // Parse consumes launcher flags only before --. Everything following -- is
@@ -128,6 +137,7 @@ func Parse(args []string, defaultModel, defaultSmallFastModel string) (Arguments
 				return Arguments{}, errors.New("parse claude launcher: --model must not be empty")
 			}
 			parsed.Model = value
+			parsed.modelOverride = true
 			continue
 		}
 		if value, ok := strings.CutPrefix(argument, "--small-fast-model="); ok {
@@ -135,6 +145,7 @@ func Parse(args []string, defaultModel, defaultSmallFastModel string) (Arguments
 				return Arguments{}, errors.New("parse claude launcher: --small-fast-model must not be empty")
 			}
 			parsed.SmallFastModel = value
+			parsed.smallFastOverride = true
 			continue
 		}
 		switch argument {
@@ -147,6 +158,7 @@ func Parse(args []string, defaultModel, defaultSmallFastModel string) (Arguments
 				return Arguments{}, errors.New("parse claude launcher: --model must not be empty")
 			}
 			parsed.Model = args[index]
+			parsed.modelOverride = true
 		case "--small-fast-model":
 			index++
 			if index >= len(args) {
@@ -156,6 +168,7 @@ func Parse(args []string, defaultModel, defaultSmallFastModel string) (Arguments
 				return Arguments{}, errors.New("parse claude launcher: --small-fast-model must not be empty")
 			}
 			parsed.SmallFastModel = args[index]
+			parsed.smallFastOverride = true
 		default:
 			return Arguments{}, fmt.Errorf("parse claude launcher: Claude arguments must follow --; unexpected %q", argument)
 		}
@@ -191,11 +204,11 @@ func Run(ctx context.Context, args []string, options Options) error {
 	if err != nil {
 		return fmt.Errorf("run Claude Code: resolve model catalog: %w", err)
 	}
-	mainSelection, err := model.Resolve(resolution.Catalog, parsed.Model, options.Model, 0)
+	mainSelection, err := resolveLauncherModel(resolution.Catalog, parsed.Model, options.Model, options.ModelExplicit, parsed.modelOverride)
 	if err != nil {
 		return fmt.Errorf("run Claude Code: resolve main model: %w", err)
 	}
-	smallSelection, err := model.Resolve(resolution.Catalog, parsed.SmallFastModel, options.SmallFastModel, 0)
+	smallSelection, err := resolveLauncherModel(resolution.Catalog, parsed.SmallFastModel, options.SmallFastModel, options.SmallFastModelExplicit, parsed.smallFastOverride)
 	if err != nil {
 		return fmt.Errorf("run Claude Code: resolve small-fast model: %w", err)
 	}
@@ -253,9 +266,11 @@ func normalizeOptions(options Options) (Options, error) {
 	if options.Model == "" {
 		options.Model = defaults.Model
 	}
+	options.ModelExplicit = options.ModelExplicit || options.Model != defaults.Model
 	if options.SmallFastModel == "" {
 		options.SmallFastModel = defaults.SmallFastModel
 	}
+	options.SmallFastModelExplicit = options.SmallFastModelExplicit || options.SmallFastModel != defaults.SmallFastModel
 	if options.ReadyTimeout == 0 {
 		options.ReadyTimeout = defaultReadyTimeout
 	}
@@ -272,6 +287,17 @@ func normalizeOptions(options Options) (Options, error) {
 		return Options{}, errors.New("run Claude Code: probe interval must be positive")
 	}
 	return options, nil
+}
+
+func resolveLauncherModel(cat catalog.Catalog, id, defaultID string, explicit, override bool) (model.Selection, error) {
+	resolved, err := model.ResolveConfiguredDefault(cat, defaultID, explicit)
+	if err != nil {
+		return model.Selection{}, err
+	}
+	if !override {
+		id = resolved
+	}
+	return model.Resolve(cat, id, resolved, 0)
 }
 
 func normalizeDependencies(dependencies Dependencies) (Dependencies, error) {
@@ -308,7 +334,6 @@ func normalizeDependencies(dependencies Dependencies) (Dependencies, error) {
 func replaceEnvironment(environment []string, overrides map[string]string) []string {
 	result := make([]string, 0, len(environment)+len(claudeEnvironmentKeys)+1)
 	hasProxy := false
-	noProxyIndex := -1
 	for _, entry := range environment {
 		key, value, found := strings.Cut(entry, "=")
 		if found && isClaudeEnvironmentKey(key) {
@@ -317,16 +342,13 @@ func replaceEnvironment(environment []string, overrides map[string]string) []str
 		if found && isHTTPProxyKey(key) && value != "" {
 			hasProxy = true
 		}
-		if found && isNoProxyKey(key) {
-			noProxyIndex = len(result)
-		}
 		result = append(result, entry)
 	}
 	for _, key := range claudeEnvironmentKeys {
 		result = append(result, key+"="+overrides[key])
 	}
 	if hasProxy {
-		return ensureLoopbackNoProxy(result, noProxyIndex)
+		return ensureLoopbackNoProxy(result)
 	}
 	return result
 }
@@ -335,37 +357,39 @@ func isHTTPProxyKey(key string) bool {
 	return strings.EqualFold(key, "HTTP_PROXY") || strings.EqualFold(key, "HTTPS_PROXY")
 }
 
-func isNoProxyKey(key string) bool {
-	return strings.EqualFold(key, "NO_PROXY")
-}
-
-func ensureLoopbackNoProxy(environment []string, noProxyIndex int) []string {
-	if noProxyIndex >= 0 {
-		key, value, _ := strings.Cut(environment[noProxyIndex], "=")
-		environment[noProxyIndex] = key + "=" + mergeLoopbackNoProxy(value)
+func ensureLoopbackNoProxy(environment []string) []string {
+	found := false
+	for index, entry := range environment {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok || !strings.EqualFold(key, "NO_PROXY") {
+			continue
+		}
+		// Clients may prefer different casing when both variants are present.
+		environment[index] = key + "=" + mergeLoopbackNoProxy(value)
+		found = true
+	}
+	if found {
 		return environment
 	}
 	return append(environment, "NO_PROXY="+mergeLoopbackNoProxy(""))
 }
 
 func mergeLoopbackNoProxy(existing string) string {
-	parts := strings.Split(existing, ",")
+	parts := strings.FieldsFunc(existing, func(r rune) bool {
+		return r == ',' || unicode.IsSpace(r)
+	})
 	seen := make(map[string]struct{}, len(parts)+2)
 	kept := make([]string, 0, len(parts)+2)
 	for _, part := range parts {
-		host := strings.TrimSpace(part)
-		if host == "" {
-			continue
-		}
-		lower := strings.ToLower(host)
+		lower := strings.ToLower(part)
 		if _, ok := seen[lower]; ok {
 			continue
 		}
 		seen[lower] = struct{}{}
-		kept = append(kept, host)
+		kept = append(kept, part)
 	}
 	for _, host := range []string{"127.0.0.1", "localhost"} {
-		if _, ok := seen[strings.ToLower(host)]; !ok {
+		if _, ok := seen[host]; !ok {
 			kept = append(kept, host)
 		}
 	}

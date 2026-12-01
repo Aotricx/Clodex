@@ -18,6 +18,7 @@ type MessageRequest struct {
 	Tools         []Tool
 	ToolChoice    *ToolChoice
 	Thinking      *ThinkingConfig
+	OutputConfig  *OutputConfig
 	StopSequences []string
 	Temperature   *float64
 	TopP          *float64
@@ -121,6 +122,7 @@ type Tool struct {
 	Name         string
 	Description  string
 	InputSchema  json.RawMessage
+	Strict       bool
 	CacheControl *CacheControl
 	Unknown      bool
 	Raw          json.RawMessage
@@ -138,6 +140,17 @@ type ThinkingConfig struct {
 	BudgetTokens int64
 	Display      string
 	Raw          json.RawMessage
+}
+
+type OutputConfig struct {
+	Effort string
+	Format *JSONOutputFormat
+	Raw    json.RawMessage
+}
+
+type JSONOutputFormat struct {
+	Schema json.RawMessage
+	Raw    json.RawMessage
 }
 
 type Metadata struct {

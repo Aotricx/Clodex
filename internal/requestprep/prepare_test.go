@@ -78,6 +78,38 @@ func TestPrepareDisabledThinkingStillEmitsCatalogReasoning(t *testing.T) {
 	}
 }
 
+func TestPrepareMapsOutputConfigEffortWithoutOverridingModelSuffix(t *testing.T) {
+	cat, err := catalog.LoadFallback()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ model, want string }{
+		{"claude-opus-4-8", "high"},
+		{"gpt-6.2-sol[1m]", "high"},
+		{"anthropic-clodex-gpt-6.2-sol:low[1m]", "low"},
+	} {
+		t.Run(test.model, func(t *testing.T) {
+			req, err := anthropic.DecodeRequest(strings.NewReader(`{
+				"model":"` + test.model + `","max_tokens":32000,
+				"messages":[{"role":"user","content":"hello"}],
+				"thinking":{"type":"enabled","budget_tokens":2048},
+				"output_config":{"effort":"high"}
+			}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			prepared, err := Prepare(cat, req, "gpt-6.2-sol:medium", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			reasoning := prepared.Translation.Request.Reasoning
+			if prepared.Selection.Effort != test.want || reasoning == nil || reasoning.Effort != test.want {
+				t.Fatalf("selection = %#v, reasoning = %#v, want effort %s", prepared.Selection, reasoning, test.want)
+			}
+		})
+	}
+}
+
 func TestPrepareMapsHugeThinkingBudgetWithoutIntegerOverflow(t *testing.T) {
 	cat, err := catalog.LoadFallback()
 	if err != nil {

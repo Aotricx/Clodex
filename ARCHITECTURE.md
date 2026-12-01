@@ -52,7 +52,7 @@ Grouped by where each package sits in a request's path, entry to exit.
 
 ## Where state lives
 Every backend request replays full history with `store:false`. Persistent state is
-limited to shared `~/.codex/auth.json`, `~/.codex/models_cache.json`, and redacted
+limited to shared `~/.codex/auth.json`, Clodex's `~/.codex/models_cache.clodex.json`, and redacted
 wire diagnostics under `~/.clodex/wire`. Process state is bounded telemetry,
 catalog coalescing, retry budget/breaker state, and active sessions.
 

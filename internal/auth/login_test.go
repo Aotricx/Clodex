@@ -181,6 +181,34 @@ func TestStoreSaveLoginPreservesUnknownFieldsAndReplacesCredentials(t *testing.T
 	}
 }
 
+func TestStoreSaveLoginReplacesAPIKeyLogin(t *testing.T) {
+	for _, mode := range []string{"apikey", ""} {
+		t.Run("auth_mode="+mode, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "auth.json")
+			existing := map[string]any{"OPENAI_API_KEY": "synthetic-old-key", "tokens": nil, "future": "preserved"}
+			if mode != "" {
+				existing["auth_mode"] = mode
+			}
+			writeJSONFile(t, path, existing)
+			store := &Store{Path: path}
+			if _, err := store.Read(); err == nil {
+				t.Fatal("API-key auth was accepted for inference")
+			}
+			tokens := completeLoginTokens(t)
+			if _, err := store.SaveLogin(tokens, time.Now()); err != nil {
+				t.Fatalf("SaveLogin() could not replace API-key auth: %v", err)
+			}
+			file, err := store.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if file.OpenAIAPIKey != nil || file.Tokens.AccessToken != tokens.AccessToken || string(file.raw["future"]) != `"preserved"` {
+				t.Fatal("OAuth credentials and unrelated fields were not written correctly")
+			}
+		})
+	}
+}
+
 func TestStoreSaveLoginRetriesOnConcurrentExistingChange(t *testing.T) {
 	t.Parallel()
 

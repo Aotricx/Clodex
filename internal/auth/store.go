@@ -82,7 +82,7 @@ func CodexAuthPathFromEnv(home string, getenv func(string) string) (string, erro
 
 // Read returns a validated ChatGPT OAuth file with unknown JSON fields retained.
 func (s *Store) Read() (*File, error) {
-	file, _, err := s.readSnapshot()
+	file, _, err := s.readSnapshot(false)
 	return file, err
 }
 
@@ -105,6 +105,10 @@ func (s *Store) Summary() (Summary, error) {
 // A missing file supplies an empty File, allowing login flows to create initial
 // state. API-key auth is never accepted. SaveLogin writes through this path.
 func (s *Store) UpdateAtomically(mutator func(current *File) error) (*File, error) {
+	return s.updateAtomically(false, mutator)
+}
+
+func (s *Store) updateAtomically(allowAPIKeyReplacement bool, mutator func(current *File) error) (*File, error) {
 	if mutator == nil {
 		return nil, errors.New("update auth: nil mutator")
 	}
@@ -113,7 +117,7 @@ func (s *Store) UpdateAtomically(mutator func(current *File) error) (*File, erro
 	}
 
 	for attempt := 0; attempt < maxUpdateAttempts; attempt++ {
-		base, original, err := s.readSnapshot()
+		base, original, err := s.readSnapshot(allowAPIKeyReplacement)
 		existed := true
 		if errors.Is(err, os.ErrNotExist) {
 			base = &File{}
@@ -169,7 +173,7 @@ func (s *Store) persistAtomic(encoded, original []byte, existed bool) error {
 	return s.writeAtomic(encoded, original, existed)
 }
 
-func (s *Store) readSnapshot() (*File, []byte, error) {
+func (s *Store) readSnapshot(allowAPIKeyReplacement bool) (*File, []byte, error) {
 	if err := s.validatePath(); err != nil {
 		return nil, nil, err
 	}
@@ -183,8 +187,11 @@ func (s *Store) readSnapshot() (*File, []byte, error) {
 	if err := json.Unmarshal(data, &file); err != nil {
 		return nil, nil, safeWrap("decode auth file failed", err)
 	}
-	if err := file.validate(); err != nil {
-		return nil, nil, fmt.Errorf("read auth file: %w", err)
+	apiKeyMode := file.AuthMode == "apikey" || (file.AuthMode == "" && file.OpenAIAPIKey != nil)
+	if !(allowAPIKeyReplacement && apiKeyMode) {
+		if err := file.validate(); err != nil {
+			return nil, nil, fmt.Errorf("read auth file: %w", err)
+		}
 	}
 	return file.clone(), bytes.Clone(data), nil
 }
@@ -399,7 +406,7 @@ func (f *File) UnmarshalJSON(data []byte) error {
 			return fmt.Errorf("decode OPENAI_API_KEY: %w", err)
 		}
 	}
-	if raw, ok := fields["tokens"]; ok {
+	if raw, ok := fields["tokens"]; ok && !bytes.Equal(raw, []byte("null")) {
 		if err := json.Unmarshal(raw, &decoded.Tokens); err != nil {
 			return fmt.Errorf("decode tokens: %w", err)
 		}

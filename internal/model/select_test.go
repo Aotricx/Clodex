@@ -264,12 +264,12 @@ func TestResolveThinkingBudgetBoundaries(t *testing.T) {
 
 func TestResolveProjectsBudgetOntoCatalogEfforts(t *testing.T) {
 	cat := fallbackCatalog(t)
-	got, err := Resolve(cat, "gpt-5.5", "gpt-5.6-sol:medium", 65537)
+	got, err := Resolve(cat, "gpt-6-luna", "gpt-5.6-sol:medium", 65537)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Effort != "xhigh" {
-		t.Fatalf("gpt-5.5 ultra budget = %q, want xhigh", got.Effort)
+	if got.Effort != "max" {
+		t.Fatalf("gpt-6-luna ultra budget = %q, want max", got.Effort)
 	}
 
 	sparse := catalog.Catalog{Models: []catalog.Model{{
@@ -296,8 +296,8 @@ func TestResolveValidatesExplicitAndDefaultEfforts(t *testing.T) {
 	tests := []struct {
 		name, request, defaultID string
 	}{
-		{"unsupported requested effort", "gpt-5.5:max", "gpt-5.6-sol:medium"},
-		{"unsupported fallback default effort", "claude-opus-4-1", "gpt-5.5:max"},
+		{"unsupported requested effort", "gpt-6-luna:ultra", "gpt-5.6-sol:medium"},
+		{"unsupported fallback default effort", "claude-opus-4-1", "gpt-6-luna:ultra"},
 		{"unknown requested effort", "gpt-5.6-sol:minimal", "gpt-5.6-sol:medium"},
 	}
 	for _, tc := range tests {
@@ -363,7 +363,7 @@ func TestResolveRejectsInvalidDefaultIDEvenWhenRequestIsKnown(t *testing.T) {
 	for _, defaultID := range []string{
 		"missing-model:medium",
 		"gpt-5.6-sol::fast",
-		"gpt-5.5:max",
+		"gpt-6-luna:ultra",
 	} {
 		t.Run(defaultID, func(t *testing.T) {
 			if _, err := Resolve(cat, "gpt-5.6-sol", defaultID, 0); err == nil {
@@ -381,8 +381,8 @@ func TestNearestSupportedFloor(t *testing.T) {
 		{"gpt-5.6-sol", "ultra", "max"},
 		{"gpt-5.6-sol", "max", "xhigh"},
 		{"gpt-5.6-luna", "ultra", "max"},
-		{"gpt-5.5", "max", "xhigh"},
-		{"gpt-5.5", "high", "medium"},
+		{"gpt-6.2-sol", "max", "xhigh"},
+		{"gpt-6.1-terra", "high", "medium"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.model+"/"+tc.rejected, func(t *testing.T) {
@@ -443,9 +443,12 @@ func TestResolveGPT6(t *testing.T) {
 		efforts             []string
 		unsupported         []string
 	}{
+		{"gpt-6.2-sol", "medium", []string{"low", "medium", "high", "xhigh", "max", "ultra"}, []string{"none"}},
+		{"gpt-6.2-astra", "low", []string{"low", "medium", "high", "xhigh", "max", "ultra"}, []string{"none"}},
+		{"gpt-6.1-terra", "low", []string{"low", "medium", "high", "xhigh", "max", "ultra"}, []string{"none"}},
 		{"gpt-6.1-sol", "medium", []string{"low", "medium", "high", "xhigh", "max", "ultra"}, []string{"none"}},
 		{"gpt-6-sol", "medium", []string{"low", "medium", "high", "xhigh", "max", "ultra"}, []string{"none"}},
-		{"gpt-6-astra", "low", []string{"low", "medium", "high", "xhigh", "max", "ultra"}, []string{"none"}},
+		{"gpt-6-astra", "medium", []string{"low", "medium", "high", "xhigh", "max", "ultra"}, []string{"none"}},
 		{"gpt-6-luna", "medium", []string{"low", "medium", "high", "xhigh", "max"}, []string{"none", "ultra"}},
 	} {
 		t.Run(tc.slug, func(t *testing.T) {
@@ -479,5 +482,59 @@ func TestResolveGPT6(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestResolveConfiguredDefaultUsesVisibleModelWhenBuiltInIsMissing(t *testing.T) {
+	full := fallbackCatalog(t)
+	cat := catalog.Catalog{Models: []catalog.Model{
+		{Slug: "unlisted", Visibility: "hide", Priority: 1},
+		full.Models[5],
+		full.Models[2],
+	}}
+	const builtIn = "gpt-6.2-sol:medium"
+
+	got, err := ResolveConfiguredDefault(cat, builtIn, false)
+	if err != nil || got != "gpt-6.1-terra" {
+		t.Fatalf("restricted catalog default=%q, error=%v", got, err)
+	}
+	selection, err := Resolve(cat, "claude-sonnet", got, 0)
+	if err != nil || selection.CanonicalID() != "gpt-6.1-terra:low" || selection.ServiceTier != "" {
+		t.Fatalf("restricted catalog alias=%q, tier=%q error=%v", selection.CanonicalID(), selection.ServiceTier, err)
+	}
+	if _, err := ResolveConfiguredDefault(cat, builtIn, true); err == nil {
+		t.Fatal("absent explicit model accepted")
+	}
+	if _, err := ResolveConfiguredDefault(cat, "gpt-6.1-terra:none", false); err == nil {
+		t.Fatal("unsupported effort on present model accepted")
+	}
+	if _, err := ResolveConfiguredDefault(catalog.Catalog{Models: cat.Models[:1]}, builtIn, false); err == nil {
+		t.Fatal("hidden model selected as default")
+	}
+	got, err = ResolveConfiguredDefault(full, builtIn, false)
+	if err != nil || got != builtIn {
+		t.Fatalf("full catalog default=%q, error=%v", got, err)
+	}
+}
+
+func TestResolveWithEffortUsesRequestTierBeforeConfiguredAndThinkingEffort(t *testing.T) {
+	cat := fallbackCatalog(t)
+	const configured = "gpt-6.2-sol:medium"
+	for _, test := range []struct {
+		requested, effort, want string
+	}{
+		{"claude-sonnet", "high", "gpt-6.2-sol:high"},
+		{"claude-sonnet", "", "gpt-6.2-sol:medium"},
+		{"gpt-6.1-terra", "high", "gpt-6.1-terra:high"},
+		{"gpt-6.1-terra", "", "gpt-6.1-terra:low"},
+		{"gpt-6.1-terra:max:fast", "high", "gpt-6.1-terra:max:fast"},
+	} {
+		got, err := ResolveWithEffort(cat, test.requested, configured, test.effort, 512)
+		if err != nil || got.CanonicalID() != test.want {
+			t.Errorf("model=%q effort=%q got=%q error=%v want=%q", test.requested, test.effort, got.CanonicalID(), err, test.want)
+		}
+	}
+	if _, err := ResolveWithEffort(cat, "gpt-6-luna", configured, "ultra", 0); err == nil {
+		t.Fatal("unsupported request effort accepted")
 	}
 }

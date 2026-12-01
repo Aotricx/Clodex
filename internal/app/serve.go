@@ -11,7 +11,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/Aotricx/Clodex/internal/auth"
@@ -35,10 +34,8 @@ type Paths struct {
 	Dump    string
 }
 
-// DefaultPaths resolves Codex's shared auth/catalog locations and Clodex's
-// private diagnostic directory without trusting a mutable HOME variable.
-// When CODEX_HOME is a non-empty directory, auth.json and models_cache.json
-// live directly under it. The dump directory still uses the user home.
+// DefaultPaths resolves Codex's shared auth file and Clodex's model cache and
+// diagnostics. Auth and the model cache share the Codex config directory.
 func DefaultPaths(userHomeDir func() (string, error)) (Paths, error) {
 	if userHomeDir == nil {
 		userHomeDir = os.UserHomeDir
@@ -50,16 +47,13 @@ func DefaultPaths(userHomeDir func() (string, error)) (Paths, error) {
 	if home == "" {
 		return Paths{}, errors.New("resolve Clodex home directory: empty path")
 	}
-	dump := filepath.Join(home, ".clodex", "wire")
-	if codexHome := strings.TrimSpace(os.Getenv("CODEX_HOME")); codexHome != "" {
-		return Paths{
-			Auth: filepath.Join(codexHome, "auth.json"), Catalog: filepath.Join(codexHome, "models_cache.json"),
-			Dump: dump,
-		}, nil
+	authPath, err := auth.ResolveCodexAuthPath(home)
+	if err != nil {
+		return Paths{}, err
 	}
 	return Paths{
-		Auth: filepath.Join(home, ".codex", "auth.json"), Catalog: filepath.Join(home, ".codex", "models_cache.json"),
-		Dump: dump,
+		Auth: authPath, Catalog: filepath.Join(filepath.Dir(authPath), "models_cache.clodex.json"),
+		Dump: filepath.Join(home, ".clodex", "wire"),
 	}, nil
 }
 
@@ -126,10 +120,13 @@ func Serve(ctx context.Context, options ServeOptions) error {
 		return fmt.Errorf("start Clodex: resolve model catalog: %w", err)
 	}
 	state.SetCatalog(string(resolution.Source), resolution.Catalog.FetchedAt)
-	if _, err := model.Resolve(resolution.Catalog, options.Config.Model, options.Config.Model, 0); err != nil {
+	defaults := config.Defaults()
+	modelExplicit := options.Config.ModelExplicit || options.Config.Model != defaults.Model
+	smallFastExplicit := options.Config.SmallFastModelExplicit || options.Config.SmallFastModel != defaults.SmallFastModel
+	if _, err := model.ResolveConfiguredDefault(resolution.Catalog, options.Config.Model, modelExplicit); err != nil {
 		return fmt.Errorf("start Clodex: default model: %w", err)
 	}
-	if _, err := model.Resolve(resolution.Catalog, options.Config.SmallFastModel, options.Config.SmallFastModel, 0); err != nil {
+	if _, err := model.ResolveConfiguredDefault(resolution.Catalog, options.Config.SmallFastModel, smallFastExplicit); err != nil {
 		return fmt.Errorf("start Clodex: small fast model: %w", err)
 	}
 
@@ -182,14 +179,14 @@ func Serve(ctx context.Context, options ServeOptions) error {
 		RateLimit: state.SetRateLimit,
 	}
 	messages, err := server.NewMessages(server.MessagesOptions{
-		Catalog: catalogManager, Status: state, DefaultModel: options.Config.Model, Engine: turnEngine,
+		Catalog: catalogManager, Status: state, DefaultModel: options.Config.Model, DefaultModelExplicit: modelExplicit, Engine: turnEngine,
 	})
 	if err != nil {
 		return fmt.Errorf("start Clodex: messages service: %w", err)
 	}
 	handler, err := server.New(server.Options{
 		Version: options.Version, Status: state, Catalog: catalogManager, Counter: counter,
-		DefaultModel: options.Config.Model, Messages: messages,
+		DefaultModel: options.Config.Model, DefaultModelExplicit: modelExplicit, Messages: messages,
 		BeforeStatus: func(ctx context.Context) error {
 			return refreshHTTPStatus(ctx, store, state, retryController)
 		},

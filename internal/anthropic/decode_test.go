@@ -465,6 +465,26 @@ func decodeOK(t *testing.T, body string) *MessageRequest {
 	return req
 }
 
+func TestDecodeRejectsMalformedOutputConfigAndToolStrict(t *testing.T) {
+	const prefix = `{"model":"m","max_tokens":64,"messages":[{"role":"user","content":"x"}],`
+	for _, invalid := range []string{
+		`"output_config":[]`,
+		`"output_config":{"effort":true}`,
+		`"output_config":{"effort":"unknown"}`,
+		`"output_config":{"format":[]}`,
+		`"output_config":{"format":{"type":"text","schema":{}}}`,
+		`"output_config":{"format":{"type":"json_schema"}}`,
+		`"output_config":{"format":{"type":"json_schema","schema":[]}}`,
+		`"tools":[{"name":"lookup","input_schema":{},"strict":"true"}]`,
+	} {
+		t.Run(invalid, func(t *testing.T) {
+			if _, err := DecodeRequest(strings.NewReader(prefix + invalid + "}")); err == nil {
+				t.Fatal("malformed request was accepted")
+			}
+		})
+	}
+}
+
 func decodeInvalid(t *testing.T, body string) *RequestError {
 	t.Helper()
 	_, err := DecodeRequest(strings.NewReader(body))
