@@ -21,13 +21,14 @@ import (
 	"time"
 
 	"github.com/Aotricx/Clodex/internal/auth"
+	"github.com/Aotricx/Clodex/internal/catalog"
 	"github.com/Aotricx/Clodex/internal/codexwire"
 	"github.com/Aotricx/Clodex/internal/redact"
 )
 
 const (
 	DefaultEndpoint       = "https://chatgpt.com/backend-api/codex/responses"
-	CodexProtocolVersion  = "0.160.1"
+	CodexProtocolVersion  = catalog.ClientVersion
 	defaultOriginator     = "codex_cli_rs"
 	defaultProductVersion = "0.1.0"
 	maxDumpBodyBytes      = 32 << 20

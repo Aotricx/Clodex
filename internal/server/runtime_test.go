@@ -6,9 +6,39 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
+
+func TestHTTPServerAcceptsOnlyLoopbackAuthoritiesAndSameOriginWrites(t *testing.T) {
+	server := newHTTPServer(context.Background(), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	for _, test := range []struct {
+		name, host, origin string
+		want               int
+	}{
+		{"native client", "127.0.0.1:8484", "", http.StatusNoContent},
+		{"same-origin client", "localhost:8484", "http://localhost:8484", http.StatusNoContent},
+		{"non-local host", "example.invalid:8484", "", http.StatusForbidden},
+		{"different browser origin", "localhost:8484", "https://example.invalid", http.StatusForbidden},
+		{"different local origin", "localhost:8484", "http://localhost:9000", http.StatusForbidden},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+			request.Host = test.host
+			if test.origin != "" {
+				request.Header.Set("Origin", test.origin)
+			}
+			recorder := httptest.NewRecorder()
+			server.Handler.ServeHTTP(recorder, request)
+			if recorder.Code != test.want {
+				t.Errorf("status = %d, want %d", recorder.Code, test.want)
+			}
+		})
+	}
+}
 
 func TestServeBindsIPv4LoopbackAndShutsDown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())

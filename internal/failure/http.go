@@ -149,7 +149,9 @@ func quotaSignal(text string) bool {
 	lower := strings.ToLower(text)
 	return strings.Contains(lower, "quota") ||
 		strings.Contains(lower, "usage cap") ||
-		strings.Contains(lower, "usage_cap")
+		strings.Contains(lower, "usage_cap") ||
+		lower == "usage_limit_reached" ||
+		lower == "usage_not_included"
 }
 
 func containsQuotaSignal(value any, depth int) bool {
