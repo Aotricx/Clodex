@@ -16,7 +16,7 @@ func TestConstants(t *testing.T) {
 	if BackendURL != "https://chatgpt.com/backend-api/codex" {
 		t.Fatalf("BackendURL = %q", BackendURL)
 	}
-	if ClientVersion != "0.160.1" {
+	if ClientVersion != "0.172.0" {
 		t.Fatalf("ClientVersion = %q", ClientVersion)
 	}
 	if DefaultTTL != 5*time.Minute {
@@ -42,21 +42,25 @@ func TestLoadFallbackExactCatalog(t *testing.T) {
 	type wantModel struct {
 		slug, display, description, defaultEffort, visibility string
 		efforts                                               []string
-		priority, maxContext                                  int
+		priority, contextWindow                               int
 		fast, lite                                            bool
 		serviceDescription, defaultService                    string
 	}
+	fullEfforts := []string{"low", "medium", "high", "xhigh", "max", "ultra"}
+	upToMax := fullEfforts[:5]
 	want := []wantModel{
-		{"gpt-6.1-sol", "GPT-6.1-Sol", "Latest workhorse model for coding and everyday work.", "medium", "list", []string{"low", "medium", "high", "xhigh", "max", "ultra"}, 0, 872000, true, true, "2x speed, increased usage", ""},
-		{"gpt-6-astra", "GPT-6-Astra", "Frontier intelligence for the most demanding work.", "low", "list", []string{"low", "medium", "high", "xhigh", "max", "ultra"}, 2, 872000, true, true, "2x speed, increased usage", ""},
-		{"gpt-6-sol", "GPT-6-Sol", "Previous generation workhorse model.", "medium", "list", []string{"low", "medium", "high", "xhigh", "max", "ultra"}, 3, 872000, true, true, "1.5x speed", ""},
-		{"gpt-6-luna", "GPT-6-Luna", "Fast and affordable model for easier tasks.", "medium", "list", []string{"low", "medium", "high", "xhigh", "max"}, 4, 872000, true, true, "1.5x speed", ""},
-		{"gpt-reserve", "GPT-Reserve", "Fast and affordable agentic coding model.", "medium", "hide", []string{"low", "medium", "high", "xhigh", "max"}, 4, 872000, true, true, "1.5x speed, increased usage", "priority"},
-		{"gpt-5.6-sol", "GPT-5.6-Sol", "Older generation workhorse model.", "medium", "list", []string{"low", "medium", "high", "xhigh", "max", "ultra"}, 5, 872000, true, true, "1.5x speed, increased usage", ""},
-		{"gpt-5.6-terra", "GPT-5.6-Terra", "Older balanced model for straightforward work.", "medium", "list", []string{"low", "medium", "high", "xhigh", "max", "ultra"}, 6, 872000, true, true, "1.5x speed, increased usage", ""},
-		{"gpt-5.6-luna", "GPT-5.6-Luna", "Older fast and efficient model.", "medium", "list", []string{"low", "medium", "high", "xhigh", "max"}, 7, 872000, true, true, "1.5x speed, increased usage", ""},
-		{"gpt-5.5", "GPT-5.5", "Legacy coding model.", "xhigh", "hide", []string{"low", "medium", "high", "xhigh"}, 8, 272000, true, false, "1.5x speed, increased usage", ""},
-		{"codex-auto-review", "Codex Auto Review", "Automatic approval review model for Codex.", "medium", "hide", []string{"low", "medium", "high", "xhigh", "max"}, 43, 872000, true, true, "1.5x speed, increased usage", "priority"},
+		{"gpt-6.2-sol", "GPT-6.2-Sol", "Fast, go-to model for coding and everyday work.", "medium", "list", fullEfforts, 1, 500000, true, true, "2x speed, increased usage", ""},
+		{"gpt-6.2-astra", "GPT-6.2-Astra", "Our most capable model for complex coding and professional work.", "low", "list", fullEfforts, 2, 272000, true, true, "2x speed, increased usage", "priority"},
+		{"gpt-6.1-terra", "GPT-6.1 Terra", "Efficient model that excels at visual understanding and computer use.", "low", "list", fullEfforts, 4, 500000, true, true, "1.5x speed", "priority"},
+		{"gpt-reserve", "GPT-Reserve", "Fast and affordable agentic coding model.", "medium", "hide", upToMax, 7, 272000, true, true, "1.5x speed, increased usage", "priority"},
+		{"gpt-6.1-sol", "GPT-6.1-Sol", "Previous generation model for coding and everyday work.", "medium", "list", fullEfforts, 3, 500000, true, true, "2x speed, increased usage", ""},
+		{"gpt-6-astra", "GPT-6-Astra", "Previous generation model for complex coding and professional work.", "medium", "list", fullEfforts, 5, 272000, true, true, "2x speed, increased usage", ""},
+		{"gpt-6-sol", "GPT-6-Sol", "Legacy model for coding and everyday work.", "medium", "list", fullEfforts, 6, 272000, true, true, "1.5x speed", ""},
+		{"gpt-6-luna", "GPT-6-Luna", "Fast and affordable model for easier tasks.", "medium", "list", upToMax, 8, 272000, true, true, "1.5x speed", ""},
+		{"gpt-5.6-sol", "GPT-5.6-Sol", "Legacy model for coding and everyday work.", "medium", "list", fullEfforts, 9, 272000, true, true, "1.5x speed, increased usage", ""},
+		{"gpt-5.6-terra", "GPT-5.6-Terra", "Legacy balanced model for agentic coding.", "medium", "list", fullEfforts, 10, 272000, true, true, "1.5x speed, increased usage", ""},
+		{"gpt-5.6-luna", "GPT-5.6-Luna", "Legacy fast model for simpler tasks.", "medium", "list", upToMax, 11, 272000, true, true, "1.5x speed, increased usage", ""},
+		{"codex-auto-review", "Codex Auto Review", "Automatic approval review model for Codex.", "medium", "hide", upToMax, 12, 272000, true, true, "1.5x speed, increased usage", "priority"},
 	}
 	if len(c.Models) != len(want) {
 		t.Fatalf("len(Models) = %d, want %d", len(c.Models), len(want))
@@ -65,10 +69,10 @@ func TestLoadFallbackExactCatalog(t *testing.T) {
 		m := c.Models[i]
 		if m.Slug != w.slug || m.DisplayName != w.display || m.Description != w.description ||
 			m.DefaultReasoningLevel != w.defaultEffort || m.Visibility != w.visibility ||
-			m.Priority != w.priority || m.MaxContextWindow != w.maxContext || m.UseResponsesLite != w.lite {
+			m.Priority != w.priority || m.MaxContextWindow != 872000 || m.UseResponsesLite != w.lite {
 			t.Errorf("model %d mismatch:\n got  %+v\n want %+v", i, m, w)
 		}
-		if m.ContextWindow != 272000 || m.EffectiveContextWindowPercent != 95 {
+		if m.ContextWindow != w.contextWindow || m.EffectiveContextWindowPercent != 95 {
 			t.Errorf("%s context = %d/%d%%", m.Slug, m.ContextWindow, m.EffectiveContextWindowPercent)
 		}
 		if m.AutoCompactTokenLimit != nil {
