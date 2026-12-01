@@ -8,7 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strings"
+	"regexp"
 	"sync"
 	"time"
 
@@ -153,6 +153,7 @@ func (engine *Engine) Run(ctx context.Context, request Request, hooks StreamHook
 	runStart := engine.now()
 	holdingAttempt := false
 	settled := false
+	var probe retry.Probe
 	defer func() {
 		if holdingAttempt && !settled {
 			engine.Retry.Failed(true)
@@ -160,7 +161,7 @@ func (engine *Engine) Run(ctx context.Context, request Request, hooks StreamHook
 	}()
 	settleCancel := func() error {
 		if !settled {
-			engine.Retry.Failed(false)
+			engine.Retry.Abandon(probe)
 			settled = true
 		}
 		return ctx.Err()
@@ -183,8 +184,10 @@ func (engine *Engine) Run(ctx context.Context, request Request, hooks StreamHook
 			return Result{}, settleCancel()
 		}
 		if !holdingAttempt {
-			if err := engine.Retry.Allow(); err != nil {
-				return Result{}, protectionError(err)
+			var allowErr error
+			probe, allowErr = engine.Retry.Allow()
+			if allowErr != nil {
+				return Result{}, protectionError(allowErr)
 			}
 			holdingAttempt = true
 		}
@@ -238,7 +241,7 @@ func (engine *Engine) Run(ctx context.Context, request Request, hooks StreamHook
 				continue
 			}
 			mapped := failure.FromHTTP(response.StatusCode, body, response.Header)
-			if !effortFloored && unsupportedEffort(mapped) && request.FloorEffort != nil {
+			if !effortFloored && request.FloorEffort != nil && unsupportedEffort(mapped, body) {
 				floored, ok, floorErr := request.FloorEffort(current)
 				if floorErr != nil {
 					engine.Retry.Failed(false)
@@ -407,23 +410,16 @@ func (engine *Engine) consume(ctx context.Context, streaming bool, response *htt
 			firstEventAt = engine.now()
 		}
 		retryEvent = sanitizeEvent(upstreamEvent.Raw)
-		if final != nil {
-			if upstreamEvent.Type == "codex.rate_limits" {
-				snapshot, parseErr := ratelimit.ParseEvent(upstreamEvent.Raw, engine.now())
-				if parseErr == nil {
-					ratelimit.ApplyResponseHeaders(headers, snapshot)
-					engine.rateLimit(snapshot)
-				}
-			}
-			continue
-		}
 		if upstreamEvent.Type == "codex.rate_limits" {
 			snapshot, parseErr := ratelimit.ParseEvent(upstreamEvent.Raw, engine.now())
 			if parseErr != nil {
-				return attemptResult{committed: committed, retryEvent: retryEvent}, apiError(http.StatusBadGateway, "api_error", parseErr.Error(), "", false)
+				continue
 			}
 			ratelimit.ApplyResponseHeaders(headers, snapshot)
 			engine.rateLimit(snapshot)
+		}
+		if final != nil {
+			continue
 		}
 
 		produced, pushErr := reduce.Push(upstreamEvent)
@@ -545,13 +541,24 @@ func (engine *Engine) now() time.Time {
 	return time.Now().UTC()
 }
 
-func unsupportedEffort(mapped failure.Failure) bool {
+var effortRejection = regexp.MustCompile(`(?i)^(?:(?:invalid|unsupported) (?:reasoning[. ]+)?effort\b|(?:reasoning[. ]+)?effort (?:is )?(?:invalid|unsupported|not supported)\b)`)
+
+func unsupportedEffort(mapped failure.Failure, body []byte) bool {
 	if mapped.StatusCode != http.StatusBadRequest {
 		return false
 	}
-	message := strings.ToLower(mapped.Message)
-	return strings.Contains(message, "effort") &&
-		(strings.Contains(message, "unsupported") || strings.Contains(message, "not supported") || strings.Contains(message, "invalid"))
+	var response struct {
+		Error struct {
+			Param string `json:"param"`
+			Code  string `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &response) == nil && response.Error.Param != "" {
+		return response.Error.Param == "reasoning.effort" &&
+			(response.Error.Code == "invalid_value" || response.Error.Code == "unsupported_value" ||
+				effortRejection.MatchString(mapped.Message))
+	}
+	return effortRejection.MatchString(mapped.Message)
 }
 
 func readAndClose(body io.ReadCloser) ([]byte, error) {
@@ -563,7 +570,7 @@ func readAndClose(body io.ReadCloser) ([]byte, error) {
 }
 
 func failureFromStream(raw []byte) failure.Failure {
-	statusCode := http.StatusBadGateway
+	statusCode := 0
 	var envelope struct {
 		Status int `json:"status"`
 		Error  struct {

@@ -541,6 +541,7 @@ func TestTextRedactsBearersAndJWTsWithoutCorruptingBenignDots(t *testing.T) {
 		{"auth json path", "read auth: open /Users/hunter/.codex/auth.json: no such file", "read auth: open " + Marker + ": no such file"},
 		{"home auth json", "credentials in ~/.codex/auth.json first", "credentials in " + Marker + " first"},
 		{"models cache path", "open /var/tmp/models_cache.json: permission denied", "open " + Marker + ": permission denied"},
+		{"Clodex models cache path", "open /var/tmp/models_cache.clodex.json: permission denied", "open " + Marker + ": permission denied"},
 		{"similarly named text", "token_count=12 authorization_mode=oauth api_key_hint=set client_secret_hint=set", "token_count=12 authorization_mode=oauth api_key_hint=set client_secret_hint=set"},
 		{"unicode", "Hello 世界", "Hello 世界"},
 	}

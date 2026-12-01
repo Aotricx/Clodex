@@ -21,8 +21,9 @@ var (
 // Credentials carries backend credentials without exposing fields to default
 // formatting or JSON serialization.
 type Credentials struct {
-	accessToken string
-	accountID   string
+	accessToken  string
+	accountID    string
+	catalogScope string
 }
 
 // AccessToken returns the bearer token for a concrete backend request.
@@ -281,25 +282,25 @@ func credentialsFromFile(file *File) (Credentials, error) {
 	if file == nil {
 		return Credentials{}, errors.New("derive credentials: nil auth file")
 	}
+	idClaims, err := ParseJWTClaims(file.Tokens.IDToken)
+	if err != nil {
+		return Credentials{}, errors.New("derive credentials: invalid id_token")
+	}
+	accessClaims, err := ParseJWTClaims(file.Tokens.AccessToken)
+	if err != nil {
+		return Credentials{}, errors.New("derive credentials: invalid access_token")
+	}
 	accountID := ""
 	if file.Tokens.AccountID != nil {
 		accountID = *file.Tokens.AccountID
 	}
-	if accountID == "" {
-		idClaims, err := ParseJWTClaims(file.Tokens.IDToken)
-		if err != nil {
-			return Credentials{}, errors.New("derive credentials: invalid id_token")
-		}
-		accountID = idClaims.ChatGPTAccountID
-		if accountID == "" {
-			accessClaims, err := ParseJWTClaims(file.Tokens.AccessToken)
-			if err != nil {
-				return Credentials{}, errors.New("derive credentials: invalid access_token")
-			}
-			accountID = accessClaims.ChatGPTAccountID
-		}
-	}
-	return Credentials{accessToken: file.Tokens.AccessToken, accountID: accountID}, nil
+	accountID = firstNonEmpty(accountID, idClaims.ChatGPTAccountID, accessClaims.ChatGPTAccountID)
+	user := firstNonEmpty(idClaims.ChatGPTUserID, accessClaims.ChatGPTUserID)
+	plan := firstNonEmpty(idClaims.Plan, accessClaims.Plan)
+	return Credentials{
+		accessToken: file.Tokens.AccessToken, accountID: accountID,
+		catalogScope: catalogScope(accountID, user, plan),
+	}, nil
 }
 
 func snapshotRefreshFields(file *File) refreshSnapshot {

@@ -228,7 +228,7 @@ func TestReducerMapsRefusalWebSearchAndUnknownServerTool(t *testing.T) {
 	})
 }
 
-func TestReducerMapsWebSearchQueryArrayAndSanitizesServerToolID(t *testing.T) {
+func TestReducerMapsWebSearchQueryArrayAndPreservesServerToolID(t *testing.T) {
 	r := New()
 	input := []codexstream.Event{
 		event(`{"type":"response.output_item.added","output_index":0,"item":{"id":"ws-1/x","type":"web_search_call"}}`),
@@ -241,8 +241,39 @@ func TestReducerMapsWebSearchQueryArrayAndSanitizesServerToolID(t *testing.T) {
 		}
 	}
 	result, err := r.Result()
-	if err != nil || len(result.Content) != 1 || result.Content[0].ID != "srvtoolu_ws_1_x" || string(result.Content[0].Input) != `{"query":"first"}` || !reflect.DeepEqual(result.Warnings, []Warning{{Kind: WarningWebSearchAction, Count: 1}}) {
+	if err != nil || len(result.Content) != 1 || result.Content[0].ID != "srvtoolu_clodex-d3MtMS94" || string(result.Content[0].Input) != `{"query":"first"}` || !reflect.DeepEqual(result.Warnings, []Warning{{Kind: WarningWebSearchAction, Count: 1}}) {
 		t.Fatalf("result = %#v, %v", result, err)
+	}
+}
+
+func TestReducerRepairsReasoningDoneByPart(t *testing.T) {
+	r := New()
+	input := []codexstream.Event{
+		event(`{"type":"response.output_item.added","output_index":0,"item":{"id":"rs_1","type":"reasoning","encrypted_content":"opaque"}}`),
+		event(`{"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":0,"delta":"fir"}`),
+		event(`{"type":"response.reasoning_summary_text.done","output_index":0,"summary_index":0,"text":"first"}`),
+		event(`{"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":1}`),
+		event(`{"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":1,"delta":"sec"}`),
+		event(`{"type":"response.reasoning_summary_text.done","output_index":0,"summary_index":0,"text":"first"}`),
+		event(`{"type":"response.reasoning_summary_text.done","output_index":0,"summary_index":1,"text":"second"}`),
+		event(completed(`{"id":"r","usage":{"input_tokens":1,"output_tokens":2}}`)),
+	}
+	var streamed strings.Builder
+	for _, item := range input {
+		events, err := r.Push(item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range events {
+			if event.Delta.Type == DeltaThinking {
+				streamed.WriteString(event.Delta.Text)
+			}
+		}
+	}
+	result, err := r.Result()
+	const want = "first\n\nsecond"
+	if err != nil || len(result.Content) != 1 || result.Content[0].Thinking != want || streamed.String() != want {
+		t.Fatalf("result = %+v, streamed = %q, error = %v", result, streamed.String(), err)
 	}
 }
 

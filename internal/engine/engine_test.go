@@ -233,6 +233,25 @@ func TestEngineFloorsUnsupportedEffortExactlyOnce(t *testing.T) {
 	}
 }
 
+func TestEngineDoesNotFloorEffortForUnrelatedBadRequest(t *testing.T) {
+	const message = "invalid parameter effort is not the problem; schema mismatch"
+	transport := &scriptedTransport{script: []reply{
+		{status: 400, body: []byte(`{"error":{"message":"` + message + `"}}`)},
+		{status: 200, body: successText("unexpected retry")},
+	}}
+	engine := newTestEngine(t, transport)
+	request := testRequest(false)
+	request.FloorEffort = func(wire codexwire.Request) (codexwire.Request, bool, error) {
+		wire.Reasoning = &codexwire.Reasoning{Effort: "high"}
+		return wire, true, nil
+	}
+	_, err := engine.Run(context.Background(), request, StreamHooks{})
+	var apiError *Error
+	if !errors.As(err, &apiError) || apiError.Failure.Message != message || transport.Attempts() != 1 {
+		t.Fatalf("error = %v, attempts = %d", err, transport.Attempts())
+	}
+}
+
 func TestEngineMapsTerminalResponseFailedHonestly(t *testing.T) {
 	body := []byte("event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"error\":{\"status\":400,\"message\":\"real terminal failure\"}}}\n\n")
 	transport := &scriptedTransport{fallback: reply{status: 200, body: body}}
@@ -241,6 +260,17 @@ func TestEngineMapsTerminalResponseFailedHonestly(t *testing.T) {
 	var apiError *Error
 	if !errors.As(err, &apiError) || transport.Attempts() != 1 || apiError.Failure.StatusCode != 400 || apiError.Failure.Message != "real terminal failure" {
 		t.Fatalf("error=%v attempts=%d", err, transport.Attempts())
+	}
+}
+
+func TestEngineDoesNotRetryTerminalSubscriptionLimitWithoutStatus(t *testing.T) {
+	body := []byte("data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"type\":\"usage_limit_reached\",\"message\":\"The usage limit has been reached\"}}}\n\n")
+	transport := &scriptedTransport{fallback: reply{status: 200, body: body}}
+	engine := newTestEngine(t, transport)
+	_, err := engine.Run(context.Background(), testRequest(false), StreamHooks{})
+	var apiError *Error
+	if !errors.As(err, &apiError) || apiError.Failure.StatusCode != http.StatusForbidden || transport.Attempts() != 1 {
+		t.Fatalf("error = %v, attempts = %d", err, transport.Attempts())
 	}
 }
 
@@ -395,9 +425,29 @@ func TestCanceledHalfOpenProbeDoesNotStick(t *testing.T) {
 		t.Fatalf("Run error = %v, want context.Canceled", runErr)
 	}
 
-	clock.advance(time.Minute)
-	if allowErr := controller.Allow(); allowErr != nil {
-		t.Fatalf("Allow after canceled half-open probe and cooldown = %v (probe stuck until restart)", allowErr)
+	if snapshot := controller.Snapshot(); snapshot.State != retry.StateHalfOpen || snapshot.Failures != 1 {
+		t.Fatalf("canceled half-open probe changed circuit state: %+v", snapshot)
+	}
+	if _, err := controller.Allow(); err != nil {
+		t.Fatalf("next probe was not permitted: %v", err)
+	}
+	if _, err := controller.Allow(); !errors.Is(err, retry.ErrCircuitOpen) {
+		t.Fatalf("second concurrent retry allowed: %v", err)
+	}
+}
+
+func TestMalformedRateLimitDoesNotAbortTurn(t *testing.T) {
+	limits := []byte("data: {\"type\":\"codex.rate_limits\",\"rate_limits\":{\"primary\":{\"used_percent\":\"n/a\"}}}\n\n")
+	for _, streaming := range []bool{false, true} {
+		t.Run(fmt.Sprint(streaming), func(t *testing.T) {
+			transport := &scriptedTransport{fallback: reply{status: 200, body: concatSSE(limits, successText("hello"))}}
+			engine := newTestEngine(t, transport)
+			engine.RateLimit = func(status.RateLimitSnapshot) { t.Error("invalid telemetry was recorded") }
+			result, err := engine.Run(context.Background(), testRequest(streaming), StreamHooks{})
+			if err != nil || result.Attempts != 1 || len(result.Response.Content) != 1 || result.Response.Content[0].Text != "hello" {
+				t.Fatalf("result = %+v, error = %v", result, err)
+			}
+		})
 	}
 }
 
@@ -427,7 +477,7 @@ func TestEmptyCompletionExhaustionReleasesHalfOpenProbe(t *testing.T) {
 	}
 
 	clock.advance(time.Minute)
-	if allowErr := controller.Allow(); allowErr != nil {
+	if _, allowErr := controller.Allow(); allowErr != nil {
 		t.Fatalf("Allow after empty-completion exhaustion on half-open probe = %v (probe stuck until restart)", allowErr)
 	}
 }
@@ -457,7 +507,7 @@ func TestEmptyCompletionBudgetExhaustionReleasesHalfOpenProbe(t *testing.T) {
 	}
 
 	clock.advance(time.Minute)
-	if allowErr := controller.Allow(); allowErr != nil {
+	if _, allowErr := controller.Allow(); allowErr != nil {
 		t.Fatalf("Allow after empty-completion budget exhaustion on half-open probe = %v (probe stuck until restart)", allowErr)
 	}
 }
@@ -490,7 +540,7 @@ func TestOverlongRetryAfterReleasesHalfOpenProbe(t *testing.T) {
 	}
 
 	clock.advance(time.Minute)
-	if allowErr := controller.Allow(); allowErr != nil {
+	if _, allowErr := controller.Allow(); allowErr != nil {
 		t.Fatalf("Allow after overlong Retry-After on half-open probe = %v (probe stuck until restart)", allowErr)
 	}
 }
@@ -704,7 +754,7 @@ func TestClientCancelDoesNotCountAsRetryableCodexFailure(t *testing.T) {
 	if snapshot.Failures != 0 || snapshot.State != retry.StateClosed {
 		t.Fatalf("retry snapshot = %+v, want failures=0 closed (client cancel is not a Codex failure)", snapshot)
 	}
-	if allowErr := engine.Retry.Allow(); allowErr != nil {
+	if _, allowErr := engine.Retry.Allow(); allowErr != nil {
 		t.Fatalf("Allow after client cancel = %v", allowErr)
 	}
 }

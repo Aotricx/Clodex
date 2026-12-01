@@ -422,6 +422,7 @@ func TestTranslateRequestPassesThroughNonRewrittenWebSearchIDs(t *testing.T) {
 		{id: "s", want: `"id":"s"`},
 		{id: "ws_1", want: `"id":"ws_1"`},
 		{id: "srvtoolu_ws-1", want: `"id":"srvtoolu_ws-1"`},
+		{id: "srvtoolu_clodex-d3MtMS94", want: `"id":"ws-1/x"`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.id, func(t *testing.T) {

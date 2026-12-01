@@ -446,6 +446,77 @@ func TestManagerCanceledWaiterLeavesSharedRefreshRunning(t *testing.T) {
 	}
 }
 
+func TestManagerLiveWaiterRetriesCanceledLeader(t *testing.T) {
+	for _, stale := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stale=%v", stale), func(t *testing.T) {
+			now := time.Date(2026, 7, 21, 18, 0, 0, 0, time.UTC)
+			store, _ := discoveryAuth(t, now, "fixture-workspace", nil)
+			path := filepath.Join(t.TempDir(), "models.json")
+			if stale {
+				cached, err := parseLiveCatalog([]byte(liveModelsJSON("stale")), now.Add(-2*DefaultTTL), "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				cached.CacheScope = store.Store.CatalogScope()
+				if err := Save(path, cached); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			entered := make(chan struct{})
+			var calls atomic.Int64
+			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) == 1 {
+					close(entered)
+					<-r.Context().Done()
+					return
+				}
+				_, _ = io.WriteString(w, liveModelsJSON("fresh"))
+			}))
+			defer backend.Close()
+			manager := &Manager{
+				CachePath: path,
+				Discovery: &DiscoveryClient{Auth: store, Endpoint: backend.URL + "/models", HTTPClient: backend.Client(), Now: func() time.Time { return now }},
+				Now:       func() time.Time { return now },
+			}
+
+			leaderCtx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			leader := make(chan error, 1)
+			go func() {
+				_, err := manager.Resolve(leaderCtx)
+				leader <- err
+			}()
+			<-entered
+			joined := make(chan struct{})
+			waiterCtx := &catalogWaitContext{Context: t.Context(), joined: joined}
+			go func() {
+				<-joined
+				cancel()
+			}()
+			result, err := manager.Resolve(waiterCtx)
+			leaderErr := <-leader
+			if !errors.Is(leaderErr, context.Canceled) || err != nil || result.Source != SourceLive || calls.Load() != 2 {
+				t.Fatalf("leader = %v, waiter = %s/%v, requests = %d", leaderErr, result.Source, err, calls.Load())
+			}
+			if result.Catalog.Models[0].Slug != "fresh" {
+				t.Fatal("waiter received an old catalog")
+			}
+		})
+	}
+}
+
+type catalogWaitContext struct {
+	context.Context
+	joined chan struct{}
+	once   sync.Once
+}
+
+func (c *catalogWaitContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.joined) })
+	return c.Context.Done()
+}
+
 func TestDiscoveryDoesNotFollowRedirects(t *testing.T) {
 	now := time.Date(2026, 7, 21, 18, 0, 0, 123, time.UTC)
 	coordinator, _ := discoveryAuth(t, now, "account-test", nil)
@@ -538,6 +609,11 @@ func liveModelsJSON(slug string) string {
 }
 
 func TestManagerScopesCatalogToAccountAcrossCredentialRotation(t *testing.T) {
+	t.Run("claims in both tokens", func(t *testing.T) { checkScopeAcrossCredentialRotation(t, true) })
+	t.Run("claims only in ID token", func(t *testing.T) { checkScopeAcrossCredentialRotation(t, false) })
+}
+
+func checkScopeAcrossCredentialRotation(t *testing.T, claimsInAccess bool) {
 	now := time.Date(2026, 7, 21, 18, 0, 0, 0, time.UTC)
 	path := filepath.Join(t.TempDir(), "models.json")
 	manager, calls, closeServer := liveManager(t, now, path, http.StatusOK, liveModelsJSON("remote"))
@@ -551,8 +627,12 @@ func TestManagerScopesCatalogToAccountAcrossCredentialRotation(t *testing.T) {
 			"exp": now.Add(time.Hour).Unix(), "generation": generation,
 		}
 		token := discoveryJWT(t, claims)
+		access := token
+		if !claimsInAccess {
+			access = discoveryJWT(t, map[string]any{"exp": now.Add(time.Hour).Unix(), "generation": generation})
+		}
 		if _, err := store.SaveLogin(oauth.TokenSet{
-			IDToken: token, AccessToken: token, RefreshToken: "synthetic-refresh-" + generation, AccountID: account,
+			IDToken: token, AccessToken: access, RefreshToken: "synthetic-refresh-" + generation, AccountID: account,
 		}, now); err != nil {
 			t.Fatal(err)
 		}

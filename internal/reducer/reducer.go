@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"sort"
 	"strings"
-	"unicode"
 
 	"github.com/Aotricx/Clodex/internal/codexstream"
 	"github.com/Aotricx/Clodex/internal/translate"
@@ -25,12 +24,21 @@ type outputContentKey struct {
 }
 
 type blockState struct {
-	block     ContentBlock
-	index     int
-	output    int // source output index for text blocks
-	itemID    string
-	closed    bool
-	encrypted string
+	block          ContentBlock
+	index          int
+	output         int // source output index for text blocks
+	itemID         string
+	closed         bool
+	encrypted      string
+	incompleteTool bool
+	reasoningPart  reasoningCursor
+}
+
+type reasoningCursor struct {
+	index   int
+	summary bool
+	offset  int
+	set     bool
 }
 
 type Reducer struct {
@@ -136,9 +144,11 @@ func (r *Reducer) Result() (Result, error) {
 	if r.terminal == nil {
 		return Result{}, ErrNotTerminal
 	}
-	content := make([]ContentBlock, len(r.blocks))
-	for i, state := range r.blocks {
-		content[i] = cloneBlock(state.block)
+	content := make([]ContentBlock, 0, len(r.blocks))
+	for _, state := range r.blocks {
+		if !state.incompleteTool {
+			content = append(content, cloneBlock(state.block))
+		}
 	}
 	warnings := append([]Warning(nil), r.warnings...)
 	snapshots := make([]json.RawMessage, len(r.rateLimits))
@@ -352,7 +362,7 @@ func (r *Reducer) ensureWebSearch(output int, id string) (*blockState, []Event) 
 	if id == "" {
 		id = fmt.Sprintf("web_search_%d", output)
 	}
-	id = serverToolUseID(id)
+	id = translate.ServerToolUseID(id)
 	state, events := r.open(ContentBlock{Type: BlockServerToolUse, ID: id, Name: "web_search"})
 	state.itemID = id
 	r.byOutput[output] = state
@@ -372,11 +382,28 @@ func (r *Reducer) reasoningText(upstream codexstream.Event, done bool) ([]Event,
 	if state.closed {
 		return events, nil
 	}
+	summary := strings.HasPrefix(upstream.Type, "response.reasoning_summary_")
+	partIndex := decoded.ContentIndex
+	if summary {
+		partIndex = decoded.SummaryIndex
+	}
+	index := 0
+	if partIndex != nil {
+		index = *partIndex
+	}
+	cursor := &state.reasoningPart
+	if cursor.set && cursor.summary == summary && index < cursor.index {
+		// A late event cannot append to a part already followed by another.
+		return events, nil
+	}
+	if !cursor.set || cursor.index != index || cursor.summary != summary {
+		*cursor = reasoningCursor{index: index, summary: summary, offset: len(state.block.Thinking), set: true}
+	}
 	text := decoded.Delta
 	if done {
-		text = decoded.Text
+		text = completionSuffix(state.block.Thinking[cursor.offset:], decoded.Text)
 	}
-	if text != "" && (!done || state.block.Thinking == "") {
+	if text != "" {
 		state.block.Thinking += text
 		r.semantic = true
 		events = append(events, contentDelta(state, DeltaThinking, text))
@@ -635,18 +662,6 @@ func webSearchInput(raw json.RawMessage) (json.RawMessage, bool, bool) {
 	return encoded, err == nil, lossy
 }
 
-func serverToolUseID(source string) string {
-	var suffix strings.Builder
-	for _, char := range source {
-		if unicode.IsLetter(char) || unicode.IsNumber(char) || char == '_' {
-			suffix.WriteRune(char)
-		} else {
-			suffix.WriteByte('_')
-		}
-	}
-	return "srvtoolu_" + suffix.String()
-}
-
 func (r *Reducer) addWarning(kind string) []Event {
 	if index, ok := r.warningPos[kind]; ok {
 		r.warnings[index].Count++
@@ -721,6 +736,15 @@ func (r *Reducer) finish(upstream codexstream.Event) ([]Event, error) {
 		return events, r.finalErr
 	}
 	for _, state := range states {
+		if upstream.Type == "response.incomplete" && !state.closed &&
+			state.block.Type == BlockToolUse && !validJSONObject(state.block.Input) {
+			// SSE clients already saw the partial deltas. A buffered message
+			// has no way to carry partial JSON in a tool's input object.
+			state.incompleteTool = true
+			state.closed = true
+			events = append(events, Event{Kind: KindContentStop, Index: state.index})
+			continue
+		}
 		closed, closeErr := r.close(state)
 		if closeErr != nil {
 			r.finalErr = closeErr
