@@ -39,8 +39,15 @@ func (failure Failure) AnthropicResponse() anthropic.ErrorResponse {
 // FromHTTP maps an upstream HTTP failure to an Anthropic-shaped error.
 // Quota and usage-cap bodies are remapped off HTTP 429 so clients that
 // retry 429/5xx do not loop forever. Throttle-only 429 stays retryable.
+// A zero status denotes an upstream stream error without an HTTP status.
 func FromHTTP(status int, body []byte, headers http.Header) Failure {
 	message, overloaded, quota := extractMessage(body)
+	if status == 0 {
+		status = http.StatusBadGateway
+		if quota {
+			status = http.StatusTooManyRequests
+		}
+	}
 	if message == "" {
 		message = fmt.Sprintf("Codex upstream returned HTTP %d", status)
 		if statusText := http.StatusText(status); statusText != "" {
@@ -52,7 +59,7 @@ func FromHTTP(status int, body []byte, headers http.Header) Failure {
 	statusCode := status
 	errorType := typeForStatus(status, overloaded)
 	retryable := retryableStatus(status)
-	if quota {
+	if status == http.StatusTooManyRequests && quota {
 		statusCode = http.StatusForbidden
 		errorType = "permission_error"
 		retryable = false

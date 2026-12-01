@@ -51,8 +51,10 @@ func TestDelayHonorsRetryAfterSecondsAndDate(t *testing.T) {
 			t.Errorf("Delay(%q) = %s, %v; want %s", tc.raw, got, err, tc.want)
 		}
 	}
-	if _, err := controller.Delay(1, "60"); !errors.Is(err, ErrRetryAfterTooLong) {
-		t.Fatalf("long Retry-After error = %v", err)
+	for _, retryAfter := range []string{"60", "1e20"} {
+		if _, err := controller.Delay(1, retryAfter); !errors.Is(err, ErrRetryAfterTooLong) {
+			t.Errorf("Delay(%q) error = %v, want ErrRetryAfterTooLong", retryAfter, err)
+		}
 	}
 }
 
@@ -102,12 +104,12 @@ func TestGlobalRetryBudgetRefillsByWindow(t *testing.T) {
 func TestCircuitBreakerClosedOpenHalfOpen(t *testing.T) {
 	clock := newFakeClock(time.Now())
 	controller := newController(t, clock, func() float64 { return 0 })
-	if err := controller.Allow(); err != nil {
+	if _, err := controller.Allow(); err != nil {
 		t.Fatal(err)
 	}
 	controller.Failed(true)
 	controller.Failed(true)
-	if err := controller.Allow(); !errors.Is(err, ErrCircuitOpen) {
+	if _, err := controller.Allow(); !errors.Is(err, ErrCircuitOpen) {
 		t.Fatalf("open Allow error = %v", err)
 	}
 	if snapshot := controller.Snapshot(); snapshot.State != StateOpen || snapshot.Failures != 2 {
@@ -115,10 +117,10 @@ func TestCircuitBreakerClosedOpenHalfOpen(t *testing.T) {
 	}
 
 	clock.advance(10 * time.Second)
-	if err := controller.Allow(); err != nil {
+	if _, err := controller.Allow(); err != nil {
 		t.Fatalf("half-open probe Allow = %v", err)
 	}
-	if err := controller.Allow(); !errors.Is(err, ErrCircuitOpen) {
+	if _, err := controller.Allow(); !errors.Is(err, ErrCircuitOpen) {
 		t.Fatalf("concurrent half-open Allow = %v", err)
 	}
 	controller.Succeeded()
@@ -129,7 +131,7 @@ func TestCircuitBreakerClosedOpenHalfOpen(t *testing.T) {
 	controller.Failed(true)
 	controller.Failed(true)
 	clock.advance(10 * time.Second)
-	if err := controller.Allow(); err != nil {
+	if _, err := controller.Allow(); err != nil {
 		t.Fatal(err)
 	}
 	controller.Failed(true)

@@ -88,6 +88,40 @@ func TestMessagesFailureBeforeSemanticOutputPreservesHTTPError(t *testing.T) {
 	}
 }
 
+func TestMessagesIncompleteToolInputKeepsPartialTurn(t *testing.T) {
+	body := []byte(`data: {"type":"response.output_text.delta","output_index":0,"delta":"hello"}
+
+data: {"type":"response.output_item.added","output_index":1,"item":{"id":"fc_1","type":"function_call","call_id":"call_1","name":"lookup","arguments":""}}
+
+data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":"{\"q\":"}
+
+data: {"type":"response.incomplete","response":{"id":"r","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":1,"output_tokens":2}}}
+
+`)
+	for _, streaming := range []string{"false", "true"} {
+		t.Run(streaming, func(t *testing.T) {
+			service := testMessagesService(t, &messageTransport{body: body})
+			request := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(
+				`{"model":"gpt-5.6-luna:low","max_tokens":1,"messages":[{"role":"user","content":"hello"}],"stream":`+streaming+`}`))
+			response := httptest.NewRecorder()
+			service.ServeHTTP(response, request)
+			output := response.Body.String()
+			if response.Code != http.StatusOK || !strings.Contains(output, `"text":"hello"`) ||
+				!strings.Contains(output, `"stop_reason":"max_tokens"`) {
+				t.Fatalf("status = %d, body = %s", response.Code, output)
+			}
+			if streaming == "true" {
+				if !strings.Contains(output, `"partial_json":"{\"q\":"`) ||
+					!strings.Contains(output, "event: message_stop") || strings.Contains(output, "event: error") {
+					t.Fatalf("cutoff SSE = %s", output)
+				}
+			} else if !json.Valid(response.Body.Bytes()) || strings.Contains(output, "tool_use") {
+				t.Fatalf("cutoff JSON = %s", output)
+			}
+		})
+	}
+}
+
 func TestMessagesPreCommitCancelWritesJSONErrorNotEmpty200(t *testing.T) {
 	for _, streaming := range []bool{false, true} {
 		t.Run(map[bool]string{false: "buffered", true: "streaming"}[streaming], func(t *testing.T) {

@@ -289,48 +289,56 @@ func (m *Manager) Resolve(ctx context.Context) (Resolution, error) {
 	if ctx == nil {
 		return Resolution{}, errors.New("resolve Codex catalog: nil context")
 	}
-	if err := ctx.Err(); err != nil {
-		return Resolution{}, err
-	}
 	if m == nil {
 		return Resolution{}, errors.New("resolve Codex catalog: nil manager")
 	}
 	if strings.TrimSpace(m.CachePath) == "" {
 		return Resolution{}, errors.New("resolve Codex catalog: cache path is required")
 	}
-	now := m.now()
-	scope := m.cacheScope()
-	cached, cacheErr := m.loadMatchingCache(scope)
-	if cacheErr == nil && cached != nil && cached.Fresh(now, m.ttl(), ClientVersion, BackendURL) {
-		return detachedResolution(Resolution{Catalog: *cached, Source: SourceCache, Age: cached.Age(now)}), nil
-	}
-
-	m.mu.Lock()
-	if flight := m.flight; flight != nil && flight.scope == scope {
-		m.mu.Unlock()
-		select {
-		case <-ctx.Done():
-			return Resolution{}, ctx.Err()
-		case <-flight.done:
-			return detachedResolution(flight.result), flight.err
+	for {
+		if err := ctx.Err(); err != nil {
+			return Resolution{}, err
 		}
-	}
-	flight := &discoveryFlight{scope: scope, done: make(chan struct{})}
-	m.flight = flight
-	m.mu.Unlock()
+		now := m.now()
+		scope := m.cacheScope()
+		cached, cacheErr := m.loadMatchingCache(scope)
+		if cacheErr == nil && cached != nil && cached.Fresh(now, m.ttl(), ClientVersion, BackendURL) {
+			return detachedResolution(Resolution{Catalog: *cached, Source: SourceCache, Age: cached.Age(now)}), ctx.Err()
+		}
 
-	func() {
-		defer func() {
-			m.mu.Lock()
-			if m.flight == flight {
-				m.flight = nil
-			}
-			close(flight.done)
+		m.mu.Lock()
+		if flight := m.flight; flight != nil && flight.scope == scope {
 			m.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return Resolution{}, ctx.Err()
+			case <-flight.done:
+				if err := ctx.Err(); err != nil {
+					return Resolution{}, err
+				}
+				if errors.Is(flight.err, context.Canceled) || errors.Is(flight.err, context.DeadlineExceeded) {
+					continue
+				}
+				return detachedResolution(flight.result), flight.err
+			}
+		}
+		flight := &discoveryFlight{scope: scope, done: make(chan struct{})}
+		m.flight = flight
+		m.mu.Unlock()
+
+		func() {
+			defer func() {
+				m.mu.Lock()
+				if m.flight == flight {
+					m.flight = nil
+				}
+				close(flight.done)
+				m.mu.Unlock()
+			}()
+			flight.result, flight.err = m.resolveSlow(ctx, cached, cacheErr, now)
 		}()
-		flight.result, flight.err = m.resolveSlow(ctx, cached, cacheErr, now)
-	}()
-	return detachedResolution(flight.result), flight.err
+		return detachedResolution(flight.result), flight.err
+	}
 }
 
 func (m *Manager) resolveSlow(ctx context.Context, cached *Catalog, cacheErr error, now time.Time) (Resolution, error) {
@@ -340,6 +348,9 @@ func (m *Manager) resolveSlow(ctx context.Context, cached *Catalog, cacheErr err
 		liveErr = errors.New("resolve Codex catalog: discovery client is nil")
 	} else {
 		live, liveErr = m.Discovery.Fetch(ctx)
+	}
+	if err := ctx.Err(); err != nil {
+		return Resolution{}, err
 	}
 	currentScope := m.cacheScope()
 	if liveErr == nil && live.CacheScope != currentScope {

@@ -3,6 +3,7 @@ package translate
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -343,24 +344,41 @@ func (t *translator) webSearchCall(block anthropic.ContentBlock) (codexwire.WebS
 
 const serverToolUsePrefix = "srvtoolu_"
 
-// invertServerToolUseID undoes reducer.serverToolUseID when the Anthropic id is
-// exactly the rewritten form: prefix srvtoolu_ plus a suffix that already
-// contains only letters, numbers, and underscores. Sanitization of other
-// characters to '_' is not uniquely reversible, so those ids pass through.
-func invertServerToolUseID(id string) string {
-	if !strings.HasPrefix(id, serverToolUsePrefix) {
-		return id
+// The dash distinguishes encoded IDs from original Clodex IDs, which used
+// only letters, numbers and "_" after the prefix.
+const encodedServerToolUsePrefix = serverToolUsePrefix + "clodex-"
+
+// ServerToolUseID wraps a Codex ID in an Anthropic server tool ID.
+func ServerToolUseID(source string) string {
+	if legacyServerToolSuffix(source) {
+		return serverToolUsePrefix + source
 	}
-	suffix := id[len(serverToolUsePrefix):]
+	return encodedServerToolUsePrefix + base64.RawURLEncoding.EncodeToString([]byte(source))
+}
+
+func invertServerToolUseID(id string) string {
+	if encoded, ok := strings.CutPrefix(id, encodedServerToolUsePrefix); ok {
+		if decoded, err := base64.RawURLEncoding.Strict().DecodeString(encoded); err == nil &&
+			len(decoded) != 0 && !legacyServerToolSuffix(string(decoded)) {
+			return string(decoded)
+		}
+	}
+	if suffix, ok := strings.CutPrefix(id, serverToolUsePrefix); ok && legacyServerToolSuffix(suffix) {
+		return suffix
+	}
+	return id
+}
+
+func legacyServerToolSuffix(suffix string) bool {
 	if suffix == "" {
-		return id
+		return false
 	}
 	for _, char := range suffix {
 		if !unicode.IsLetter(char) && !unicode.IsNumber(char) && char != '_' {
-			return id
+			return false
 		}
 	}
-	return suffix
+	return true
 }
 
 func webSearchQuery(input map[string]json.RawMessage) (string, bool) {

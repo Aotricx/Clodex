@@ -22,7 +22,7 @@ var (
 	bearerPattern           = regexp.MustCompile(`(?i)(\bbearer[ \t]+)[A-Za-z0-9._~+/\-=]+`)
 	jwtPattern              = regexp.MustCompile(`[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`)
 	apiKeyPattern           = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}`)
-	credentialPathPattern   = regexp.MustCompile(`(?i)(?:~[/\\]|\$HOME[/\\]|[A-Za-z]:[/\\]|[/\\.][/\\]|[/\\])[^\s"'<>]*(?:auth\.json|models_cache\.json)`)
+	credentialPathPattern   = regexp.MustCompile(`(?i)(?:~[/\\]|\$HOME[/\\]|[A-Za-z]:[/\\]|[/\\.][/\\]|[/\\])[^\s"'<>]*(?:auth\.json|models_cache(?:\.clodex)?\.json)`)
 	textDoubleQuotedPattern = regexp.MustCompile(textSecretPrefix + `"[^"\r\n]*"`)
 	textSingleQuotedPattern = regexp.MustCompile(textSecretPrefix + `'[^'\r\n]*'`)
 	textBarePattern         = regexp.MustCompile(textSecretPrefix + `[^\s,;&"']+`)

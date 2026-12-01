@@ -22,6 +22,9 @@ var (
 // State is the circuit-breaker state.
 type State string
 
+// Probe identifies a half-open attempt. Normal attempts have no probe.
+type Probe uint64
+
 const (
 	StateClosed   State = "closed"
 	StateOpen     State = "open"
@@ -65,7 +68,8 @@ type Controller struct {
 	state       State
 	failures    int
 	openUntil   time.Time
-	halfProbe   bool
+	halfProbe   Probe
+	nextProbe   Probe
 }
 
 // New validates configuration and creates a closed controller.
@@ -97,25 +101,35 @@ func New(config Config, clock Clock, random func() float64) (*Controller, error)
 }
 
 // Allow permits a normal attempt or the sole half-open probe.
-func (controller *Controller) Allow() error {
+func (controller *Controller) Allow() (Probe, error) {
 	controller.mu.Lock()
 	defer controller.mu.Unlock()
 	now := controller.clock.Now()
 	switch controller.state {
 	case StateOpen:
 		if now.Before(controller.openUntil) {
-			return ErrCircuitOpen
+			return 0, ErrCircuitOpen
 		}
 		controller.state = StateHalfOpen
-		controller.halfProbe = true
-		return nil
+		fallthrough
 	case StateHalfOpen:
-		if controller.halfProbe {
-			return ErrCircuitOpen
+		if controller.halfProbe != 0 {
+			return 0, ErrCircuitOpen
 		}
-		controller.halfProbe = true
+		controller.nextProbe++
+		controller.halfProbe = controller.nextProbe
+		return controller.halfProbe, nil
 	}
-	return nil
+	return 0, nil
+}
+
+// Abandon makes an inconclusive probe available for another attempt.
+func (controller *Controller) Abandon(probe Probe) {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	if probe != 0 && controller.halfProbe == probe {
+		controller.halfProbe = 0
+	}
 }
 
 // ReserveRetry consumes one retry token. Initial attempts do not call it.
@@ -133,7 +147,11 @@ func (controller *Controller) ReserveRetry() error {
 // Delay calculates one retry delay. attempt is one for the first retry.
 // A valid Retry-After takes precedence over local exponential jitter.
 func (controller *Controller) Delay(attempt int, retryAfter string) (time.Duration, error) {
-	if delay, valid := parseRetryAfter(retryAfter, controller.clock.Now()); valid {
+	delay, valid, err := parseRetryAfter(retryAfter, controller.clock.Now())
+	if err != nil {
+		return 0, err
+	}
+	if valid {
 		if delay > controller.config.RetryAfterLimit {
 			return 0, fmt.Errorf("%w: %s", ErrRetryAfterTooLong, delay)
 		}
@@ -199,7 +217,7 @@ func (controller *Controller) Failed(retryable bool) {
 	if controller.state == StateHalfOpen || controller.failures >= controller.config.FailureThreshold {
 		controller.state = StateOpen
 		controller.openUntil = controller.clock.Now().Add(controller.config.CircuitCooldown)
-		controller.halfProbe = false
+		controller.halfProbe = 0
 	}
 }
 
@@ -238,26 +256,32 @@ func (controller *Controller) resetLocked() {
 	controller.state = StateClosed
 	controller.failures = 0
 	controller.openUntil = time.Time{}
-	controller.halfProbe = false
+	controller.halfProbe = 0
 }
 
-func parseRetryAfter(raw string, now time.Time) (time.Duration, bool) {
+func parseRetryAfter(raw string, now time.Time) (time.Duration, bool, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return 0, false
+		return 0, false, nil
 	}
 	if seconds, err := strconv.ParseFloat(raw, 64); err == nil && seconds >= 0 && !math.IsInf(seconds, 0) && !math.IsNaN(seconds) {
-		return time.Duration(seconds * float64(time.Second)), true
+		nanoseconds := seconds * float64(time.Second)
+		if nanoseconds >= float64(math.MaxInt64) {
+			return 0, false, ErrRetryAfterTooLong
+		}
+		return time.Duration(nanoseconds), true, nil
+	} else if errors.Is(err, strconv.ErrRange) && seconds > 0 {
+		return 0, false, ErrRetryAfterTooLong
 	}
 	date, err := http.ParseTime(raw)
 	if err != nil {
-		return 0, false
+		return 0, false, nil
 	}
 	delay := date.Sub(now)
 	if delay < 0 {
 		delay = 0
 	}
-	return delay, true
+	return delay, true, nil
 }
 
 type realClock struct{}

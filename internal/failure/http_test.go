@@ -28,6 +28,7 @@ func TestFromHTTPMapsAnthropicErrorTypesAndPreservesReason(t *testing.T) {
 		{"usage cap", `{"error":{"message":"usage cap reached"}}`, "permission_error", "usage cap reached", 429, 403, false},
 		{"subscription usage limit", `{"error":{"type":"usage_limit_reached","message":"The usage limit has been reached"}}`, "permission_error", "The usage limit has been reached", 429, 403, false},
 		{"server", `{"error":{"message":"upstream broke"}}`, "api_error", "upstream broke", 500, 500, true},
+		{"quota service disruption", `{"error":{"message":"temporary quota backend timeout"}}`, "api_error", "temporary quota backend timeout", 500, 500, true},
 		{"overloaded payload", `{"response":{"error":{"type":"overloaded_error","message":"busy"}}}`, "overloaded_error", "busy", 503, 503, true},
 		{"overloaded status", `{"detail":"capacity"}`, "overloaded_error", "capacity", 529, 529, true},
 	}
