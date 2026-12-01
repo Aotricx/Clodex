@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -722,6 +723,34 @@ func TestDrainCancelAfterTerminalSucceeds(t *testing.T) {
 	}
 	if snapshot := engine.Retry.Snapshot(); snapshot.Failures != 0 || snapshot.State != retry.StateClosed {
 		t.Fatalf("retry snapshot = %+v, want Succeeded", snapshot)
+	}
+}
+
+func TestTerminalCompletesWhenUpstreamLeavesBodyOpen(t *testing.T) {
+	for _, streaming := range []bool{false, true} {
+		t.Run(fmt.Sprint(streaming), func(t *testing.T) {
+			body, writer := io.Pipe()
+			defer writer.Close()
+			defer body.Close()
+			transport := &onceBodyTransport{body: body}
+			testEngine := newTestEngine(t, transport)
+			done := make(chan error, 1)
+			go func() {
+				_, err := testEngine.Run(context.Background(), testRequest(streaming), StreamHooks{})
+				done <- err
+			}()
+			if _, err := writer.Write(successText("complete")); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("completed turn is still waiting for upstream EOF")
+			}
+		})
 	}
 }
 

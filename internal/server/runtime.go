@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -67,8 +68,24 @@ func Serve(ctx context.Context, port int, handler http.Handler, ready func(net.A
 }
 
 func newHTTPServer(ctx context.Context, handler http.Handler) *http.Server {
+	origin := http.NewCrossOriginProtection()
+	guarded := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		host := request.Host
+		if name, _, err := net.SplitHostPort(host); err == nil {
+			host = name
+		}
+		if !strings.EqualFold(host, "localhost") && host != "127.0.0.1" {
+			writeError(writer, http.StatusForbidden, "permission_error", "Clodex requires a loopback host")
+			return
+		}
+		if err := origin.Check(request); err != nil {
+			writeError(writer, http.StatusForbidden, "permission_error", "Clodex rejected a cross-origin request")
+			return
+		}
+		handler.ServeHTTP(writer, request)
+	})
 	return &http.Server{
-		Handler:           handler,
+		Handler:           guarded,
 		ReadTimeout:       0, // unlimited: long SSE responses must not be killed
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,

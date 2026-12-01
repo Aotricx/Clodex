@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Aotricx/Clodex/internal/anthropic"
@@ -26,6 +27,7 @@ import (
 const (
 	DefaultEmptyRetries     = 10
 	DefaultTransientRetries = 3
+	terminalDrainTimeout    = 250 * time.Millisecond
 )
 
 type RetryReason string
@@ -337,7 +339,8 @@ type attemptResult struct {
 }
 
 func (engine *Engine) consume(ctx context.Context, streaming bool, response *http.Response, hooks StreamHooks, transportWait time.Duration) (attemptResult, error) {
-	defer response.Body.Close()
+	closeBody := sync.OnceFunc(func() { _ = response.Body.Close() })
+	defer closeBody()
 	headers := response.Header.Clone()
 	if headers == nil {
 		headers = make(http.Header)
@@ -465,6 +468,10 @@ func (engine *Engine) consume(ctx context.Context, streaming bool, response *htt
 			if err := commit(true); err != nil {
 				return attemptResult{committed: committed}, err
 			}
+			// Some upstream streams send quota telemetry after the terminal
+			// event. Give it a bounded opportunity to arrive before returning.
+			drain := time.AfterFunc(terminalDrainTimeout, closeBody)
+			defer drain.Stop()
 		}
 	}
 }
