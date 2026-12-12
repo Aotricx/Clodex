@@ -115,7 +115,7 @@ func (c *Client) Stream(ctx context.Context, session Session, request codexwire.
 	}
 	attempt := func(attemptContext context.Context, credentials auth.Credentials) (*http.Response, *http.Request, error) {
 		if credentials.CatalogScope() != scope {
-			return nil, nil, &AuthenticationError{Err: errors.New("Codex account or plan changed during the request; start a new turn")}
+			return nil, nil, &AuthenticationError{Err: errors.New("the Codex account or plan changed during the request. Start a new turn")}
 		}
 		httpRequest, requestErr := http.NewRequestWithContext(attemptContext, http.MethodPost, endpoint.String(), bytes.NewReader(body))
 		if requestErr != nil {
@@ -315,6 +315,10 @@ func (c *Client) captureNonSuccess(request *http.Request, requestBody []byte, re
 }
 
 func (c *Client) dumpTransportError(request *http.Request, requestBody []byte, err error) {
+	// An account change can abort an attempt before a request exists.
+	if request == nil {
+		return
+	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return
 	}

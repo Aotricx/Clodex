@@ -703,3 +703,19 @@ func TestUnauthorizedCannotReplayHistoryIntoDifferentWorkspace(t *testing.T) {
 		t.Fatalf("cross-workspace replay: %d requests, err=%v", attempts, err)
 	}
 }
+
+func TestAccountSwitchBeforeRetryDoesNotSendOrDump(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("request reached new account") }))
+	defer server.Close()
+	client := testClient(t, server)
+	client.DumpDir = t.TempDir()
+	_, err := client.Stream(t.Context(), Session{SessionID: "s", ThreadID: "t", CatalogScope: "previous-profile"}, codexwire.Request{Model: "m"})
+	var authErr *AuthenticationError
+	if !errors.As(err, &authErr) {
+		t.Fatalf("err=%v", err)
+	}
+	files, err := os.ReadDir(client.DumpDir)
+	if err != nil || len(files) != 0 {
+		t.Fatalf("unsent request dumped: %v, err=%v", files, err)
+	}
+}
