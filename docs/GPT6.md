@@ -16,6 +16,13 @@ speech, and called two tools in parallel and used both results in the next turn.
 The audio estimate of 20 tokens per second comes from comparing 1.88 s and
 11.29 s WAV inputs. No long-context capacity test was performed.
 
+The live proxy smoke test passed for buffered and streaming text, forced tool
+use with replay, and parallel calls. Astra also transcribed a WAV returned by
+a tool. Claude Code 2.1.337 used Read and returned an exact random marker in
+two turns with no permission denials. It logged `unrecognized_model` and
+reported the wrapper's 1M context. The launcher sets
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW=272000` for Astra.
+
 To repeat the proxy smoke test, set `CLODEX_LIVE_TESTS=1`, set
 `CLODEX_LIVE_BASE_URL` to your running proxy URL, and run
 `CLODEX_LIVE_MODEL=gpt-6.3-astra:low go test -v -count=1 ./internal/livesmoke`.

@@ -91,7 +91,7 @@ func mp3Tokens(data []byte) int {
 		data = data[frame:]
 	}
 	if seconds == 0 {
-		return divideCeil(len(data), 800)
-	} // 128 kb/s fallback
+		return divideCeil(len(data), 800) // 128 kb/s fallback
+	}
 	return int(seconds*20 + 0.5)
 }

@@ -35,8 +35,8 @@ func (s *Store) CatalogScope() string {
 }
 
 // CatalogScope uses the same file snapshot as the auth summary.
-func (file *File) CatalogScope() string {
-	credentials, err := credentialsFromFile(file)
+func (f *File) CatalogScope() string {
+	credentials, err := credentialsFromFile(f)
 	if err != nil {
 		return ""
 	}

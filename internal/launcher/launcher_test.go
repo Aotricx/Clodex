@@ -663,6 +663,13 @@ func TestRunUsesShippingModelDefaults(t *testing.T) {
 		"ANTHROPIC_SMALL_FAST_MODEL":      "gpt-6-luna:low[1m]",
 		"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "500000",
 	})
+	if err := Run(t.Context(), []string{"--model", "gpt-6.3-astra:persistent:fast"}, options); err != nil {
+		t.Fatal(err)
+	}
+	assertEnv(t, command.Env, map[string]string{
+		"ANTHROPIC_MODEL":                 "gpt-6.3-astra:persistent:fast[1m]",
+		"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "272000",
+	})
 }
 
 func TestRunUsesAvailableModelOnlyForImplicitDefaults(t *testing.T) {
