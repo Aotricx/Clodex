@@ -42,6 +42,7 @@ type ContentBlock struct {
 	Type             string
 	Text             *TextBlock
 	Image            *ImageBlock
+	Audio            *AudioBlock
 	Document         *DocumentBlock
 	SearchResult     *SearchResultBlock
 	ToolUse          *ToolUseBlock
@@ -53,11 +54,17 @@ type ContentBlock struct {
 
 // Unknown reports whether a block has no locally decoded semantic variant.
 func (b ContentBlock) Unknown() bool {
-	return b.Text == nil && b.Image == nil && b.Document == nil && b.SearchResult == nil && b.ToolUse == nil && b.ToolResult == nil && b.Thinking == nil && b.RedactedThinking == nil
+	return b.Text == nil && b.Image == nil && b.Audio == nil && b.Document == nil && b.SearchResult == nil && b.ToolUse == nil && b.ToolResult == nil && b.Thinking == nil && b.RedactedThinking == nil
 }
 
 type TextBlock struct {
 	Text         string
+	CacheControl *CacheControl
+}
+
+// AudioBlock is the Clodex inline-audio extension for audio-capable models.
+type AudioBlock struct {
+	Source       DocumentSource
 	CacheControl *CacheControl
 }
 

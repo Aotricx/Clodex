@@ -53,6 +53,7 @@ var sensitiveFieldNames = map[string]struct{}{
 	"email":              {},
 	"password":           {},
 	"encryptedcontent":   {},
+	"audiourl":           {},
 }
 
 var extraSensitiveQueryNames = map[string]struct{}{

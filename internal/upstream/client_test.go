@@ -62,7 +62,7 @@ func TestClientSendsPinnedCodexHTTPContract(t *testing.T) {
 		"Authorization":       "Bearer " + credentials.AccessToken(),
 		"ChatGPT-Account-ID":  "acct_test",
 		"Originator":          "codex_cli_rs",
-		"Version":             "0.172.0",
+		"Version":             "0.177.3",
 		"Session-ID":          "11111111-1111-4111-8111-111111111111",
 		"Thread-ID":           "22222222-2222-4222-8222-222222222222",
 		"X-Client-Request-ID": "22222222-2222-4222-8222-222222222222",
@@ -74,7 +74,7 @@ func TestClientSendsPinnedCodexHTTPContract(t *testing.T) {
 			t.Errorf("%s = %q, want %q", name, value, want)
 		}
 	}
-	if userAgent := got.header.Get("User-Agent"); !strings.Contains(userAgent, "codex_cli_rs/0.172.0") ||
+	if userAgent := got.header.Get("User-Agent"); !strings.Contains(userAgent, "codex_cli_rs/0.177.3") ||
 		!strings.Contains(userAgent, runtime.GOOS) || !strings.Contains(userAgent, runtime.GOARCH) {
 		t.Errorf("User-Agent = %q", userAgent)
 	}
@@ -671,4 +671,51 @@ func testJWT(payload map[string]any) string {
 	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none"}`))
 	body, _ := json.Marshal(payload)
 	return header + "." + base64.RawURLEncoding.EncodeToString(body) + ".signature"
+}
+
+func TestUnauthorizedCannotReplayHistoryIntoDifferentWorkspace(t *testing.T) {
+	client := testClientWithoutServer(t)
+	client.DumpDir = t.TempDir()
+	var attempts int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		if attempts == 1 {
+			token := testJWT(map[string]any{"exp": time.Now().Add(time.Hour).Unix(), "chatgpt_account_id": "other"})
+			_, err := client.Auth.Store.SaveLogin(oauth.TokenSet{AccessToken: token, IDToken: token, RefreshToken: "other-refresh", AccountID: "other"}, time.Now())
+			if err != nil {
+				t.Error(err)
+			}
+			w.WriteHeader(401)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+	}))
+	defer server.Close()
+	client.HTTPClient = server.Client()
+	client.Endpoint = server.URL + "/backend-api/codex/responses"
+	session := Session{SessionID: "s", ThreadID: "t"}
+	response, err := client.Stream(t.Context(), session, codexwire.Request{Model: "m"})
+	if response != nil {
+		response.Body.Close()
+	}
+	var authErr *AuthenticationError
+	if !errors.As(err, &authErr) || attempts != 1 {
+		t.Fatalf("cross-workspace replay: %d requests, err=%v", attempts, err)
+	}
+}
+
+func TestAccountSwitchBeforeRetryDoesNotSendOrDump(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("request reached new account") }))
+	defer server.Close()
+	client := testClient(t, server)
+	client.DumpDir = t.TempDir()
+	_, err := client.Stream(t.Context(), Session{SessionID: "s", ThreadID: "t", CatalogScope: "previous-profile"}, codexwire.Request{Model: "m"})
+	var authErr *AuthenticationError
+	if !errors.As(err, &authErr) {
+		t.Fatalf("err=%v", err)
+	}
+	files, err := os.ReadDir(client.DumpDir)
+	if err != nil || len(files) != 0 {
+		t.Fatalf("unsent request dumped: %v, err=%v", files, err)
+	}
 }

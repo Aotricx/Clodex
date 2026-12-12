@@ -29,9 +29,10 @@ var (
 
 // Health is the exact identity contract served by Clodex /healthz.
 type Health struct {
-	Service string `json:"service"`
-	Status  string `json:"status"`
-	Version string `json:"version"`
+	AuthStoreID string `json:"auth_store"`
+	Service     string `json:"service"`
+	Status      string `json:"status"`
+	Version     string `json:"version"`
 }
 
 // ProbeFunc probes one exact health URL.
@@ -105,7 +106,17 @@ func validateHealth(target string, health Health) error {
 }
 
 func ensureProxy(ctx context.Context, healthURL string, environment []string, options Options, dependencies Dependencies) error {
-	err := probeOnce(ctx, healthURL, dependencies.Probe)
+	probe := dependencies.Probe
+	if options.AuthStoreID != "" {
+		probe = func(ctx context.Context, target string) (Health, error) {
+			health, err := dependencies.Probe(ctx, target)
+			if err == nil && health.AuthStoreID != options.AuthStoreID {
+				return Health{}, fmt.Errorf("proxy uses a different CODEX_HOME or predates profile checks. Restart the proxy or select a different CLODEX_PORT")
+			}
+			return health, err
+		}
+	}
+	err := probeOnce(ctx, healthURL, probe)
 	if err == nil {
 		return nil
 	}
@@ -139,7 +150,7 @@ func ensureProxy(ctx context.Context, healthURL string, environment []string, op
 	go func() {
 		exited <- process.Wait()
 	}()
-	return waitForProxy(ctx, healthURL, process, exited, options, dependencies.Probe)
+	return waitForProxy(ctx, healthURL, process, exited, options, probe)
 }
 
 func waitForProxy(ctx context.Context, healthURL string, process Process, exited <-chan error, options Options, probe ProbeFunc) error {

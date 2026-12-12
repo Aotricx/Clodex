@@ -174,6 +174,14 @@ func sanitizeMessage(message codexwire.Message) (codexwire.Message, int) {
 
 func sanitizeContentItem(item codexwire.ContentItem, tokens int) (codexwire.ContentItem, int) {
 	switch imageItem := item.(type) {
+	case codexwire.InputAudio:
+		audio, estimate := sanitizeAudio(imageItem)
+		return audio, saturatingAdd(tokens, estimate)
+	case *codexwire.InputAudio:
+		if imageItem != nil {
+			return sanitizeContentItem(*imageItem, tokens)
+		}
+		return item, tokens
 	case codexwire.InputImage:
 		imageItem, estimate := sanitizeImage(imageItem)
 		return imageItem, saturatingAdd(tokens, estimate)
@@ -214,6 +222,18 @@ func sanitizeFunctionOutputContent(content codexwire.FunctionOutputContent) (cod
 	tokens := 0
 	for index, item := range content {
 		switch typed := item.(type) {
+		case codexwire.InputAudio:
+			audio, estimate := sanitizeAudio(typed)
+			sanitized[index] = audio
+			tokens = saturatingAdd(tokens, estimate)
+		case *codexwire.InputAudio:
+			if typed != nil {
+				audio, estimate := sanitizeAudio(*typed)
+				sanitized[index] = audio
+				tokens = saturatingAdd(tokens, estimate)
+			} else {
+				sanitized[index] = typed
+			}
 		case codexwire.InputImage:
 			imageItem, estimate := sanitizeImage(typed)
 			sanitized[index] = imageItem

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"path/filepath"
 )
 
 // CatalogScope binds a cached model catalog to the workspace, user, and plan
@@ -30,9 +31,25 @@ func (s *Store) CatalogScope() string {
 	if err != nil {
 		return ""
 	}
-	credentials, err := credentialsFromFile(file)
+	return file.CatalogScope()
+}
+
+// CatalogScope uses the same file snapshot as the auth summary.
+func (f *File) CatalogScope() string {
+	credentials, err := credentialsFromFile(f)
 	if err != nil {
 		return ""
 	}
 	return credentials.CatalogScope()
+}
+
+// StoreID distinguishes simultaneous CODEX_HOME profiles during local
+// proxy reuse without disclosing a filesystem path or account identifier.
+func (s *Store) StoreID() (string, error) {
+	path, err := filepath.Abs(s.Path)
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256([]byte(path))
+	return hex.EncodeToString(digest[:]), nil
 }

@@ -13,7 +13,7 @@ func TestLiveAuthStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path, err := CodexAuthPath(home)
+	path, err := ResolveCodexAuthPath(home)
 	if err != nil {
 		t.Fatal(err)
 	}
