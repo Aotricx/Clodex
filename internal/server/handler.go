@@ -39,6 +39,7 @@ type RequestCounter interface {
 
 // Options contains required HTTP-boundary dependencies.
 type Options struct {
+	AuthStoreID          string
 	Version              string
 	Status               *clodexstatus.State
 	Catalog              CatalogResolver
@@ -51,6 +52,7 @@ type Options struct {
 
 // Handler serves the Anthropic-compatible loopback surface.
 type Handler struct {
+	authStoreID          string
 	version              string
 	status               *clodexstatus.State
 	catalog              CatalogResolver
@@ -83,7 +85,7 @@ func New(options Options) (*Handler, error) {
 	}
 	options.Status.SetVersion(options.Version)
 	return &Handler{
-		version: options.Version, status: options.Status, catalog: options.Catalog,
+		authStoreID: options.AuthStoreID, version: options.Version, status: options.Status, catalog: options.Catalog,
 		counter: options.Counter, defaultModel: options.DefaultModel, defaultModelExplicit: options.DefaultModelExplicit,
 		messages: options.Messages, beforeStatus: options.BeforeStatus,
 	}, nil
@@ -148,7 +150,7 @@ func (handler *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Requ
 
 func (handler *Handler) health(writer http.ResponseWriter, head bool) {
 	handler.writeJSON(writer, http.StatusOK, map[string]string{
-		"status": "ok", "service": "clodex", "version": handler.version,
+		"status": "ok", "service": "clodex", "version": handler.version, "auth_store": handler.authStoreID,
 	}, head)
 }
 

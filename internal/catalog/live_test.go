@@ -3,7 +3,7 @@ package catalog
 import (
 	"context"
 	"os"
-	"path/filepath"
+
 	"testing"
 
 	"github.com/Aotricx/Clodex/internal/auth"
@@ -18,7 +18,11 @@ func TestLiveModelDiscovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := &auth.Store{Path: filepath.Join(home, ".codex", "auth.json")}
+	path, err := auth.ResolveCodexAuthPath(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &auth.Store{Path: path}
 	coordinator := &auth.Coordinator{Store: store, OAuth: &oauth.Client{}}
 	got, err := (&DiscoveryClient{Auth: coordinator}).Fetch(context.Background())
 	if err != nil {
