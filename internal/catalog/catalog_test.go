@@ -16,7 +16,7 @@ func TestConstants(t *testing.T) {
 	if BackendURL != "https://chatgpt.com/backend-api/codex" {
 		t.Fatalf("BackendURL = %q", BackendURL)
 	}
-	if ClientVersion != "0.172.0" {
+	if ClientVersion != "0.177.3" {
 		t.Fatalf("ClientVersion = %q", ClientVersion)
 	}
 	if DefaultTTL != 5*time.Minute {
@@ -49,18 +49,19 @@ func TestLoadFallbackExactCatalog(t *testing.T) {
 	fullEfforts := []string{"low", "medium", "high", "xhigh", "max", "ultra"}
 	upToMax := fullEfforts[:5]
 	want := []wantModel{
+		{"gpt-6.3-astra", "GPT-6.3-Astra", "Our most capable and intuitive model.", "low", "list", append(fullEfforts, "persistent"), 2, 272000, true, true, "2x speed, increased usage", ""},
 		{"gpt-6.2-sol", "GPT-6.2-Sol", "Fast, go-to model for coding and everyday work.", "medium", "list", fullEfforts, 1, 500000, true, true, "2x speed, increased usage", ""},
-		{"gpt-6.2-astra", "GPT-6.2-Astra", "Our most capable model for complex coding and professional work.", "low", "list", fullEfforts, 2, 272000, true, true, "2x speed, increased usage", "priority"},
-		{"gpt-6.1-terra", "GPT-6.1 Terra", "Efficient model that excels at visual understanding and computer use.", "low", "list", fullEfforts, 4, 500000, true, true, "1.5x speed", "priority"},
-		{"gpt-reserve", "GPT-Reserve", "Fast and affordable agentic coding model.", "medium", "hide", upToMax, 7, 272000, true, true, "1.5x speed, increased usage", "priority"},
-		{"gpt-6.1-sol", "GPT-6.1-Sol", "Previous generation model for coding and everyday work.", "medium", "list", fullEfforts, 3, 500000, true, true, "2x speed, increased usage", ""},
-		{"gpt-6-astra", "GPT-6-Astra", "Previous generation model for complex coding and professional work.", "medium", "list", fullEfforts, 5, 272000, true, true, "2x speed, increased usage", ""},
-		{"gpt-6-sol", "GPT-6-Sol", "Legacy model for coding and everyday work.", "medium", "list", fullEfforts, 6, 272000, true, true, "1.5x speed", ""},
-		{"gpt-6-luna", "GPT-6-Luna", "Fast and affordable model for easier tasks.", "medium", "list", upToMax, 8, 272000, true, true, "1.5x speed", ""},
-		{"gpt-5.6-sol", "GPT-5.6-Sol", "Legacy model for coding and everyday work.", "medium", "list", fullEfforts, 9, 272000, true, true, "1.5x speed, increased usage", ""},
-		{"gpt-5.6-terra", "GPT-5.6-Terra", "Legacy balanced model for agentic coding.", "medium", "list", fullEfforts, 10, 272000, true, true, "1.5x speed, increased usage", ""},
-		{"gpt-5.6-luna", "GPT-5.6-Luna", "Legacy fast model for simpler tasks.", "medium", "list", upToMax, 11, 272000, true, true, "1.5x speed, increased usage", ""},
-		{"codex-auto-review", "Codex Auto Review", "Automatic approval review model for Codex.", "medium", "hide", upToMax, 12, 272000, true, true, "1.5x speed, increased usage", "priority"},
+		{"gpt-6.2-astra", "GPT-6.2-Astra", "Previous generation model for complex coding and professional work.", "low", "list", fullEfforts, 3, 272000, true, true, "2x speed, increased usage", ""},
+		{"gpt-reserve", "GPT-Reserve", "Fast and affordable agentic coding model.", "medium", "hide", upToMax, 5, 272000, true, true, "1.5x speed, increased usage", "priority"},
+		{"gpt-6.1-terra", "GPT-6.1 Terra", "Efficient model that excels at visual understanding and computer use.", "low", "list", fullEfforts, 4, 500000, true, true, "1.5x speed", ""},
+		{"gpt-6.1-sol", "GPT-6.1-Sol", "Previous generation model for coding and everyday work.", "medium", "list", fullEfforts, 6, 500000, true, true, "2x speed, increased usage", ""},
+		{"gpt-6-astra", "GPT-6-Astra", "Previous generation model for complex coding and professional work.", "medium", "list", fullEfforts, 7, 272000, true, true, "2x speed, increased usage", ""},
+		{"gpt-6-sol", "GPT-6-Sol", "Legacy model for coding and everyday work.", "medium", "list", fullEfforts, 8, 272000, true, true, "1.5x speed", ""},
+		{"gpt-6-luna", "GPT-6-Luna", "Fast and affordable model for easier tasks.", "medium", "list", upToMax, 9, 272000, true, true, "1.5x speed", ""},
+		{"gpt-5.6-sol", "GPT-5.6-Sol", "Legacy model for coding and everyday work.", "medium", "hide", fullEfforts, 10, 272000, true, true, "1.5x speed, increased usage", ""},
+		{"gpt-5.6-terra", "GPT-5.6-Terra", "Legacy balanced model for agentic coding.", "medium", "hide", fullEfforts, 11, 272000, true, true, "1.5x speed, increased usage", ""},
+		{"gpt-5.6-luna", "GPT-5.6-Luna", "Legacy fast model for simpler tasks.", "medium", "list", upToMax, 12, 272000, true, true, "1.5x speed, increased usage", ""},
+		{"codex-auto-review", "Codex Auto Review", "Automatic approval review model for Codex.", "medium", "hide", upToMax, 13, 272000, true, true, "1.5x speed, increased usage", "priority"},
 	}
 	if len(c.Models) != len(want) {
 		t.Fatalf("len(Models) = %d, want %d", len(c.Models), len(want))
@@ -81,7 +82,11 @@ func TestLoadFallbackExactCatalog(t *testing.T) {
 		if !m.SupportsParallelToolCalls || !m.SupportsImageDetailOriginal {
 			t.Errorf("%s capability flags = parallel %v, image-original %v", m.Slug, m.SupportsParallelToolCalls, m.SupportsImageDetailOriginal)
 		}
-		if !reflect.DeepEqual(m.InputModalities, []string{"text", "image"}) {
+		modalities := []string{"text", "image"}
+		if m.Slug == "gpt-6.3-astra" {
+			modalities = append(modalities, "audio")
+		}
+		if !reflect.DeepEqual(m.InputModalities, modalities) {
 			t.Errorf("%s modalities = %v", m.Slug, m.InputModalities)
 		}
 		gotEfforts := make([]string, len(m.SupportedReasoningLevels))

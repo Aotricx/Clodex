@@ -443,6 +443,7 @@ func TestResolveGPT6(t *testing.T) {
 		efforts             []string
 		unsupported         []string
 	}{
+		{"gpt-6.3-astra", "low", []string{"low", "medium", "high", "xhigh", "max", "ultra", "persistent"}, []string{"none", "disabled"}},
 		{"gpt-6.2-sol", "medium", []string{"low", "medium", "high", "xhigh", "max", "ultra"}, []string{"none"}},
 		{"gpt-6.2-astra", "low", []string{"low", "medium", "high", "xhigh", "max", "ultra"}, []string{"none"}},
 		{"gpt-6.1-terra", "low", []string{"low", "medium", "high", "xhigh", "max", "ultra"}, []string{"none"}},
@@ -487,10 +488,11 @@ func TestResolveGPT6(t *testing.T) {
 
 func TestResolveConfiguredDefaultUsesVisibleModelWhenBuiltInIsMissing(t *testing.T) {
 	full := fallbackCatalog(t)
+	astra, _ := full.Find("gpt-6-astra")
+	terra, _ := full.Find("gpt-6.1-terra")
 	cat := catalog.Catalog{Models: []catalog.Model{
 		{Slug: "unlisted", Visibility: "hide", Priority: 1},
-		full.Models[5],
-		full.Models[2],
+		astra, terra,
 	}}
 	const builtIn = "gpt-6.2-sol:medium"
 

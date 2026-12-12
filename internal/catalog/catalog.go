@@ -17,7 +17,7 @@ import (
 const (
 	BackendURL = "https://chatgpt.com/backend-api/codex"
 	// ClientVersion must match the version advertised by the Responses transport.
-	ClientVersion = "0.172.0"
+	ClientVersion = "0.177.3"
 	DefaultTTL    = 5 * time.Minute
 
 	// clockSkewTolerance permits small differences between local and server clocks.
@@ -50,6 +50,7 @@ type Model struct {
 	Description                   string           `json:"description,omitempty"`
 	DefaultReasoningLevel         string           `json:"default_reasoning_level"`
 	SupportedReasoningLevels      []ReasoningLevel `json:"supported_reasoning_levels"`
+	MultiAgentReasoningEffort     string           `json:"multi_agent_reasoning_effort,omitempty"`
 	ContextWindow                 int              `json:"context_window"`
 	MaxContextWindow              int              `json:"max_context_window"`
 	AutoCompactTokenLimit         *int             `json:"auto_compact_token_limit,omitempty"`

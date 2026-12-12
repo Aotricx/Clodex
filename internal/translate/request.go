@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -70,6 +71,7 @@ type translator struct {
 	warnings  []Warning
 	byKind    map[string]int
 	account   Accounting
+	hasAudio  bool
 }
 
 // TranslateRequest converts one validated Anthropic request into a stateless
@@ -121,6 +123,9 @@ func TranslateRequest(req *anthropic.MessageRequest, selection model.Selection, 
 	instructions := t.instructions(req.System)
 	tools := t.tools(req.Tools)
 	input := t.input(req.Messages)
+	if t.hasAudio && !slices.Contains(selection.Model.InputModalities, "audio") {
+		return Result{}, fmt.Errorf("model %q does not support audio input", selection.Model.Slug)
+	}
 	toolChoice := t.toolChoice(req.ToolChoice, req.Tools)
 	parallel := selection.Model.SupportsParallelToolCalls
 	if req.ToolChoice != nil && req.ToolChoice.DisableParallelToolUse != nil && *req.ToolChoice.DisableParallelToolUse {
@@ -129,11 +134,7 @@ func TranslateRequest(req *anthropic.MessageRequest, selection model.Selection, 
 
 	reasoning := (*codexwire.Reasoning)(nil)
 	if selection.Effort != "" {
-		effort := selection.Effort
-		if effort == "ultra" {
-			effort = "max"
-		}
-		reasoning = &codexwire.Reasoning{Effort: effort, Summary: "auto"}
+		reasoning = &codexwire.Reasoning{Effort: selection.ResponsesEffort(), Summary: "auto"}
 	}
 
 	wire := codexwire.Request{
@@ -506,6 +507,8 @@ func (t *translator) userMessage(out *[]codexwire.InputItem, blocks []anthropic.
 			t.mapped()
 			t.warnImageUnknownFields(block)
 			parts = append(parts, t.image(block.Image))
+		case block.Audio != nil:
+			parts = append(parts, t.audio(block))
 		case block.Document != nil:
 			t.mapped()
 			t.warnUnknownBlockFields(block.Raw, "type", "source", "title", "cache_control")
@@ -605,6 +608,8 @@ func (t *translator) toolResult(result *anthropic.ToolResultBlock) codexwire.Fun
 			t.mapped()
 			t.warnImageUnknownFields(block)
 			items = append(items, t.image(block.Image))
+		case block.Audio != nil:
+			items = append(items, t.audio(block))
 		case block.Document != nil:
 			t.mapped()
 			t.warnUnknownBlockFields(block.Raw, "type", "source", "title", "cache_control")
@@ -624,6 +629,14 @@ func (t *translator) toolResult(result *anthropic.ToolResultBlock) codexwire.Fun
 		}
 	}
 	return codexwire.FunctionOutputContent(items)
+}
+
+func (t *translator) audio(block anthropic.ContentBlock) codexwire.InputAudio {
+	t.mapped()
+	t.hasAudio = true
+	t.warnUnknownBlockFields(block.Raw, "type", "source", "cache_control")
+	source := block.Audio.Source
+	return codexwire.InputAudio{AudioURL: "data:" + source.MediaType + ";base64," + source.Data}
 }
 
 func (t *translator) image(image *anthropic.ImageBlock) codexwire.InputImage {
@@ -774,6 +787,8 @@ func blockCacheControl(block anthropic.ContentBlock) *anthropic.CacheControl {
 		return block.Text.CacheControl
 	case block.Image != nil:
 		return block.Image.CacheControl
+	case block.Audio != nil:
+		return block.Audio.CacheControl
 	case block.ToolUse != nil:
 		return block.ToolUse.CacheControl
 	case block.ToolResult != nil:

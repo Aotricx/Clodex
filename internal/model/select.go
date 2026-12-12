@@ -51,6 +51,22 @@ func (s Selection) CanonicalID() string {
 	return id
 }
 
+// ResponsesEffort resolves Codex presets without changing the selected Claude ID.
+func (s Selection) ResponsesEffort() string {
+	switch s.Effort {
+	case "persistent":
+		return "disabled"
+	case "ultra":
+		preferred := s.Model.MultiAgentReasoningEffort
+		if preferred != "" && preferred != "ultra" && supportsEffort(s.Model, preferred) {
+			return preferred
+		}
+		return "max"
+	default:
+		return s.Effort
+	}
+}
+
 // LauncherID keeps explicit effort pins while letting Claude Code send its own
 // effort for models selected without a suffix.
 func (s Selection) LauncherID() string {
