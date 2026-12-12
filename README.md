@@ -8,7 +8,7 @@ Clodex lets you run **GPT/Codex models inside Claude Code** — same terminal ha
 use, same agentic loop, different model underneath. It's a local proxy: Claude Code speaks the
 Anthropic Messages API on one side, the ChatGPT Codex backend
 (`https://chatgpt.com/backend-api/codex`) speaks its own Responses-style protocol on the other, and
-Clodex translates faithfully between them, advertising Codex CLI `0.172.0` for model discovery
+Clodex translates faithfully between them, advertising Codex CLI `0.177.3` for model discovery
 and requests, and authenticating with your ChatGPT subscription OAuth credentials in the Codex CLI's shared
 `~/.codex/auth.json`. No OpenAI API-key path, no second provider, one backend. One static Go
 binary, no runtime dependencies.
@@ -121,7 +121,7 @@ Everything after `--` reaches `claude` untouched.
 
 ```sh
 clodex claude
-clodex claude --model gpt-6.2-sol:high:fast -- --print "Explain this repository"
+clodex claude --model gpt-6.3-astra:high:fast -- --print "Explain this repository"
 ```
 
 **4. Or run the proxy standalone** and point an existing Claude Code at it. `clodex serve` runs in
@@ -157,15 +157,22 @@ only: to move the launcher off `8484`, set `CLODEX_PORT`.
 
 ## Models
 
-The grammar is `slug[:effort][:fast]`. Effort runs weakest to strongest: `low`, `medium`, `high`,
-`xhigh`, `max`, `ultra` — support is **not** uniform across models. `:fast` requests the fast speed
-tier where the model advertises one, and must be the final suffix. `ultra` is a client-side tier in
-the Codex CLI: the backend rejects `reasoning.effort: "ultra"`, so Clodex sends `max` for it and does
-not reproduce the CLI's multi-agent delegation. The live catalog is authoritative at runtime; below
-is the compiled offline fallback used when discovery is unavailable.
+Use `clodex claude --model gpt-6.3-astra` for Astra or set `CLODEX_MODEL` to
+make it your default. Model IDs take the form `slug[:effort][:fast]`. The optional
+`:fast` suffix requests priority service and must come last. It can increase usage.
+
+Clodex follows [Codex effort mapping](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/protocol/src/openai_models/reasoning_effort.rs).
+`ultra` uses the model's advertised delegation effort (`xhigh` for GPT-6.3 Astra),
+falling back to `max`. Clodex leaves tool orchestration to Claude Code. Astra's
+`persistent` preset maps to the Responses value `disabled`. Select it explicitly
+with `gpt-6.3-astra:persistent`. It does not change Clodex's retry limits or
+store conversation history.
+
+The live catalog determines availability. The embedded fallback contains these models.
 
 | Slug | Default effort | Supported efforts | Active context |
 | --- | --- | --- | ---: |
+| `gpt-6.3-astra` | `low` | low, medium, high, xhigh, max, ultra, persistent | 272,000 |
 | `gpt-6.2-sol` | `medium` | low, medium, high, xhigh, max, ultra | 500,000 |
 | `gpt-6.2-astra` | `low` | low, medium, high, xhigh, max, ultra | 272,000 |
 | `gpt-6.1-terra` | `low` | low, medium, high, xhigh, max, ultra | 500,000 |
@@ -185,13 +192,22 @@ auto-compaction setting.
 
 GPT-6.2 Sol is the built-in default. If the live catalog omits a built-in model, Clodex
 selects its highest-priority visible model. An explicitly configured model must appear in
-the catalog. GPT-6.2 Astra handles more demanding work and GPT-6.1 Terra is optimized for
-visual tasks and computer use. Live discovery required at least Codex `0.166.0`
-for the GPT-6.2 models and `0.159.0` for Terra. Clodex advertises `0.172.0` for discovery and
+the catalog. GPT-6.3 Astra handles more demanding work and GPT-6.1 Terra is optimized for
+visual tasks and computer use. GPT-6.3 Astra lists Codex `0.177.0` as its minimum. Discovery required `0.166.0`
+for the GPT-6.2 models and `0.159.0` for Terra. Clodex advertises `0.177.3` for discovery and
 inference. The catalog reflects Codex subscription capabilities, which can differ from the
 public API. [GPT-6 verification](docs/GPT6.md)
 
-Clodex lists the hidden `gpt-reserve` and `codex-auto-review` slugs when present in the catalog.
+For clients using the Messages endpoint directly, Clodex accepts an `audio` block in
+user messages or tool results on models advertising audio input. This extension
+accepts inline WAV (`audio/wav`) and MP3 (`audio/mpeg`). Replace the placeholder
+with the base64-encoded recording. Token counts are estimated from audio duration.
+
+```json
+{"type":"audio","source":{"type":"base64","media_type":"audio/wav","data":"BASE64_HERE"}}
+```
+
+Clodex also lists hidden models when present in the catalog.
 The retired `gpt-5.5` is absent from the fallback. For your account's real list, ask a running proxy:
 
 ```sh

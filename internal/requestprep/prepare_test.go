@@ -1,6 +1,7 @@
 package requestprep
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -152,4 +153,52 @@ func warningCount(warnings []translate.Warning, kind string) int {
 		}
 	}
 	return 0
+}
+
+func TestAstraEffortAliases(t *testing.T) {
+	cat, err := catalog.LoadFallback()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ id, wire string }{
+		{"gpt-6.3-astra:persistent:fast", "disabled"},
+		{"gpt-6.3-astra:ultra:fast", "xhigh"},
+		{"gpt-6.3-astra:max:fast", "max"},
+		{"gpt-6-sol:ultra:fast", "max"},
+	} {
+		got, err := Prepare(cat, &anthropic.MessageRequest{Model: tc.id, OutputConfig: &anthropic.OutputConfig{Effort: "low"}}, "gpt-6.2-sol", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire := got.Translation.Request
+		if got.Selection.CanonicalID() != tc.id || wire.Reasoning == nil || wire.Reasoning.Effort != tc.wire || wire.ServiceTier != "priority" {
+			t.Errorf("%s resolved to %s with reasoning %+v and tier %s", tc.id, got.Selection.CanonicalID(), wire.Reasoning, wire.ServiceTier)
+		}
+	}
+}
+
+func TestAudioInputAndToolResult(t *testing.T) {
+	cat, err := catalog.LoadFallback()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const block = `{"type":"audio","source":{"type":"base64","media_type":"audio/wav","data":"UklGRg=="}}`
+	for _, content := range []string{block, `{"type":"tool_result","tool_use_id":"call_1","content":[` + block + `]}`} {
+		req, err := anthropic.DecodeRequest(strings.NewReader(`{"model":"gpt-6.3-astra","max_tokens":80,"messages":[{"role":"user","content":[` + content + `]}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		prepared, err := Prepare(cat, req, "gpt-6.2-sol", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, err := json.Marshal(prepared.Translation.Request)
+		if err != nil || !strings.Contains(string(wire), `"type":"input_audio","audio_url":"data:audio/wav;base64,UklGRg=="`) {
+			t.Fatalf("audio: %s, %v", wire, err)
+		}
+		req.Model = "gpt-6.2-sol"
+		if _, err := Prepare(cat, req, "gpt-6.2-sol", ""); err == nil || !strings.Contains(err.Error(), "does not support audio") {
+			t.Fatalf("audio on text/image model: %v", err)
+		}
+	}
 }

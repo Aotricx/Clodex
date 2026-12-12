@@ -36,6 +36,10 @@ func TestLiveProxySmoke(t *testing.T) {
 	if os.Getenv("CLODEX_LIVE_TESTS") == "" {
 		t.Skip("set CLODEX_LIVE_TESTS=1 and CLODEX_LIVE_BASE_URL to run live proxy smoke tests")
 	}
+	model := os.Getenv("CLODEX_LIVE_MODEL")
+	if model == "" {
+		model = liveModel
+	}
 	baseURL := strings.TrimRight(os.Getenv("CLODEX_LIVE_BASE_URL"), "/")
 	if baseURL == "" {
 		t.Fatal("CLODEX_LIVE_BASE_URL is required when live tests are enabled")
@@ -58,20 +62,20 @@ func TestLiveProxySmoke(t *testing.T) {
 			t.Fatalf("live model variants=%d first=%q", len(body.Data), firstID(body.Data))
 		}
 		found := false
-		for _, model := range body.Data {
-			if model.ID == liveModel {
+		for _, entry := range body.Data {
+			if entry.ID == model {
 				found = true
 				break
 			}
 		}
 		if !found {
-			t.Fatalf("liveModel %q missing from catalog first=%q count=%d", liveModel, firstID(body.Data), len(body.Data))
+			t.Fatalf("model %q missing from catalog first=%q count=%d", model, firstID(body.Data), len(body.Data))
 		}
-		t.Logf("live models=%d first=%s liveModel=%s", len(body.Data), body.Data[0].ID, liveModel)
+		t.Logf("live models=%d first=%s model=%s", len(body.Data), body.Data[0].ID, model)
 	})
 
 	textRequest := map[string]any{
-		"model": liveModel, "max_tokens": 64,
+		"model": model, "max_tokens": 64,
 		"system":   "Return exactly the requested marker.",
 		"messages": []any{map[string]any{"role": "user", "content": "Reply exactly CLODEX_LIVE_OK"}},
 	}
@@ -89,7 +93,7 @@ func TestLiveProxySmoke(t *testing.T) {
 
 	t.Run("stream", func(t *testing.T) {
 		request := map[string]any{
-			"model": liveModel, "max_tokens": 64, "stream": true,
+			"model": model, "max_tokens": 64, "stream": true,
 			"messages": []any{map[string]any{"role": "user", "content": "Reply exactly STREAM_LIVE_OK"}},
 		}
 		events, text := streamRequest(t, client, baseURL+"/v1/messages", request)
@@ -107,7 +111,7 @@ func TestLiveProxySmoke(t *testing.T) {
 		}
 		prompt := "Use echo_value exactly once with value live-tool. Do not answer without the tool."
 		firstRequest := map[string]any{
-			"model": liveModel, "max_tokens": 128,
+			"model": model, "max_tokens": 128,
 			"messages": []any{map[string]any{"role": "user", "content": prompt}}, "tools": []any{tool}, "tool_choice": map[string]any{"type": "tool", "name": "echo_value"},
 		}
 		var first anthropicResponse
@@ -117,7 +121,7 @@ func TestLiveProxySmoke(t *testing.T) {
 			t.Fatalf("first stop=%q tool input=%q", first.StopReason, toolInput)
 		}
 		secondRequest := map[string]any{
-			"model": liveModel, "max_tokens": 128, "tools": []any{tool},
+			"model": model, "max_tokens": 128, "tools": []any{tool},
 			"messages": []any{
 				map[string]any{"role": "user", "content": prompt},
 				map[string]any{"role": "assistant", "content": first.Content},
@@ -140,7 +144,7 @@ func TestLiveProxySmoke(t *testing.T) {
 			}
 		}
 		request := map[string]any{
-			"model": liveModel, "max_tokens": 256,
+			"model": model, "max_tokens": 256,
 			"messages": []any{map[string]any{"role": "user", "content": "Call read_alpha with path alpha and read_beta with path beta together in one response before any results."}},
 			"tools":    []any{tool("read_alpha"), tool("read_beta")}, "tool_choice": map[string]any{"type": "any"},
 		}
@@ -163,7 +167,7 @@ func TestLiveProxySmoke(t *testing.T) {
 			t.Fatal(err)
 		}
 		request := map[string]any{
-			"model": liveModel, "max_tokens": 64,
+			"model": model, "max_tokens": 64,
 			"messages": []any{map[string]any{"role": "user", "content": []any{
 				map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/jpeg", "data": base64.StdEncoding.EncodeToString(imageBytes)}},
 				map[string]any{"type": "text", "text": "What dog breed is shown? Answer with the breed and one short confidence phrase."},

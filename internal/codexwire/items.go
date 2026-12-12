@@ -119,6 +119,18 @@ func (i InputImage) MarshalJSON() ([]byte, error) {
 	}{Type: "input_image", ImageURL: i.ImageURL, Detail: i.Detail})
 }
 
+// InputAudio carries inline audio in user messages and function results.
+type InputAudio struct{ AudioURL string }
+
+func (InputAudio) contentItem()               {}
+func (InputAudio) functionOutputContentItem() {}
+func (a InputAudio) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Type     string `json:"type"`
+		AudioURL string `json:"audio_url"`
+	}{"input_audio", a.AudioURL})
+}
+
 // InputFile is PDF or other document content on the Responses wire.
 type InputFile struct {
 	Filename string
