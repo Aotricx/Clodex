@@ -672,3 +672,34 @@ func testJWT(payload map[string]any) string {
 	body, _ := json.Marshal(payload)
 	return header + "." + base64.RawURLEncoding.EncodeToString(body) + ".signature"
 }
+
+func TestUnauthorizedCannotReplayHistoryIntoDifferentWorkspace(t *testing.T) {
+	client := testClientWithoutServer(t)
+	client.DumpDir = t.TempDir()
+	var attempts int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		if attempts == 1 {
+			token := testJWT(map[string]any{"exp": time.Now().Add(time.Hour).Unix(), "chatgpt_account_id": "other"})
+			_, err := client.Auth.Store.SaveLogin(oauth.TokenSet{AccessToken: token, IDToken: token, RefreshToken: "other-refresh", AccountID: "other"}, time.Now())
+			if err != nil {
+				t.Error(err)
+			}
+			w.WriteHeader(401)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+	}))
+	defer server.Close()
+	client.HTTPClient = server.Client()
+	client.Endpoint = server.URL + "/backend-api/codex/responses"
+	session := Session{SessionID: "s", ThreadID: "t"}
+	response, err := client.Stream(t.Context(), session, codexwire.Request{Model: "m"})
+	if response != nil {
+		response.Body.Close()
+	}
+	var authErr *AuthenticationError
+	if !errors.As(err, &authErr) || attempts != 1 {
+		t.Fatalf("cross-workspace replay: %d requests, err=%v", attempts, err)
+	}
+}
