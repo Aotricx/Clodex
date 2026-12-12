@@ -106,6 +106,11 @@ reports `dev`, because the release tag is stamped in at release build time:
 go build -o clodex ./cmd/clodex
 ```
 
+**Upgrading a running proxy.** Restart any older `clodex serve` instance before
+launching Claude Code, or set `CLODEX_PORT` to a free port. The launcher checks
+that a running proxy uses the same auth file path. Use separate ports for
+different `CODEX_HOME` profiles.
+
 **2. Authenticate first.** If `~/.codex/auth.json` is missing, `clodex claude` fails. An existing
 Codex CLI login is reused as-is; otherwise create one with either flow below, which writes the
 shared Codex-compatible file atomically at mode `0600`, so the Codex CLI keeps using it too:

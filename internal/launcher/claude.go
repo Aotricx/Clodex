@@ -105,6 +105,7 @@ type Dependencies struct {
 
 // Options supplies configured defaults and bounded proxy-start timing.
 type Options struct {
+	AuthStoreID            string
 	Port                   int
 	Model                  string
 	ModelExplicit          bool

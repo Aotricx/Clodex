@@ -30,6 +30,7 @@ const (
 
 // AuthSummary is deliberately limited to redacted, non-credential auth data.
 type AuthSummary struct {
+	Scope   string     `json:"-"`
 	Source  string     `json:"source"`
 	Account string     `json:"account"`
 	Plan    string     `json:"plan"`
@@ -64,6 +65,7 @@ type CreditsSummary struct {
 // RateLimitSnapshot is the latest backend rate-limit observation.
 // SanitizedRaw may contain redactor-approved forward-compatible JSON only.
 type RateLimitSnapshot struct {
+	Scope        string           `json:"-"`
 	CapturedAt   time.Time        `json:"captured_at"`
 	LimitID      string           `json:"limit_id"`
 	LimitName    string           `json:"limit_name"`
@@ -338,7 +340,7 @@ func (s *State) Snapshot() Snapshot {
 		},
 		ActiveSessions: s.sessions,
 	}
-	if s.rate != nil {
+	if s.rate != nil && s.rate.Scope == s.auth.Scope {
 		rate := cloneRateLimit(*s.rate)
 		snapshot.RateLimit = &rate
 	}

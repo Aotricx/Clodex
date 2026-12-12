@@ -184,8 +184,13 @@ func Serve(ctx context.Context, options ServeOptions) error {
 	if err != nil {
 		return fmt.Errorf("start Clodex: messages service: %w", err)
 	}
+	storeID, err := store.StoreID()
+	if err != nil {
+		return fmt.Errorf("resolve proxy auth store: %w", err)
+	}
 	handler, err := server.New(server.Options{
-		Version: options.Version, Status: state, Catalog: catalogManager, Counter: counter,
+		AuthStoreID: storeID,
+		Version:     options.Version, Status: state, Catalog: catalogManager, Counter: counter,
 		DefaultModel: options.Config.Model, DefaultModelExplicit: modelExplicit, Messages: messages,
 		BeforeStatus: func(ctx context.Context) error {
 			return refreshHTTPStatus(ctx, store, state, retryController)
@@ -223,7 +228,7 @@ func refreshAuthStatus(store *auth.Store, state *clodexstatus.State) error {
 	if err != nil {
 		return fmt.Errorf("summarize auth: %w", err)
 	}
-	state.SetAuth(clodexstatus.AuthSummary{Source: summary.Source, Account: summary.Account, Plan: summary.Plan, Expiry: summary.Expiry})
+	state.SetAuth(clodexstatus.AuthSummary{Scope: file.CatalogScope(), Source: summary.Source, Account: summary.Account, Plan: summary.Plan, Expiry: summary.Expiry})
 	return nil
 }
 

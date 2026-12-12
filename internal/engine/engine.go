@@ -273,7 +273,7 @@ func (engine *Engine) Run(ctx context.Context, request Request, hooks StreamHook
 			continue
 		}
 
-		attempt, err := engine.consume(ctx, request.Streaming, response, hooks, engine.now().Sub(streamStart))
+		attempt, err := engine.consume(ctx, request, response, hooks, engine.now().Sub(streamStart))
 		if err == nil {
 			engine.Retry.Succeeded(probe)
 			settled = true
@@ -341,7 +341,8 @@ type attemptResult struct {
 	retryEvent json.RawMessage
 }
 
-func (engine *Engine) consume(ctx context.Context, streaming bool, response *http.Response, hooks StreamHooks, transportWait time.Duration) (attemptResult, error) {
+func (engine *Engine) consume(ctx context.Context, request Request, response *http.Response, hooks StreamHooks, transportWait time.Duration) (attemptResult, error) {
+	streaming := request.Streaming
 	closeBody := sync.OnceFunc(func() { _ = response.Body.Close() })
 	defer closeBody()
 	headers := response.Header.Clone()
@@ -353,7 +354,7 @@ func (engine *Engine) consume(ctx context.Context, streaming bool, response *htt
 	var firstEventAt, commitAt time.Time
 	if snapshot, ok := ratelimit.ParseHeaders(headers, now); ok {
 		ratelimit.ApplyResponseHeaders(headers, snapshot)
-		engine.rateLimit(snapshot)
+		engine.rateLimit(request.Session.CatalogScope, snapshot)
 	}
 
 	parser := codexstream.New(ctx, response.Body, codexstream.Options{})
@@ -416,7 +417,7 @@ func (engine *Engine) consume(ctx context.Context, streaming bool, response *htt
 				continue
 			}
 			ratelimit.ApplyResponseHeaders(headers, snapshot)
-			engine.rateLimit(snapshot)
+			engine.rateLimit(request.Session.CatalogScope, snapshot)
 		}
 		if final != nil {
 			continue
@@ -528,7 +529,8 @@ func (engine *Engine) dump(ctx context.Context, session upstream.Session, reques
 	}
 }
 
-func (engine *Engine) rateLimit(snapshot status.RateLimitSnapshot) {
+func (engine *Engine) rateLimit(scope string, snapshot status.RateLimitSnapshot) {
+	snapshot.Scope = scope
 	if engine.RateLimit != nil {
 		engine.RateLimit(snapshot)
 	}
