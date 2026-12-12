@@ -156,7 +156,7 @@ func (engine *Engine) Run(ctx context.Context, request Request, hooks StreamHook
 	var probe retry.Probe
 	defer func() {
 		if holdingAttempt && !settled {
-			engine.Retry.Failed(true)
+			engine.Retry.Failed(probe, true)
 		}
 	}()
 	settleCancel := func() error {
@@ -172,7 +172,7 @@ func (engine *Engine) Run(ctx context.Context, request Request, hooks StreamHook
 		}
 		if !settled {
 			if releaseHalfOpen {
-				engine.Retry.Failed(false)
+				engine.Retry.Failed(probe, false)
 			}
 			settled = true
 		}
@@ -203,17 +203,17 @@ func (engine *Engine) Run(ctx context.Context, request Request, hooks StreamHook
 			}
 			var authenticationError *upstream.AuthenticationError
 			if errors.As(transportErr, &authenticationError) {
-				engine.Retry.Failed(false)
+				engine.Retry.Failed(probe, false)
 				settled = true
 				return Result{}, apiError(http.StatusUnauthorized, "authentication_error", authenticationError.Error(), "", false)
 			}
 			if transientRetriesUsed >= maxTransientRetries {
-				engine.Retry.Failed(true)
+				engine.Retry.Failed(probe, true)
 				settled = true
 				return Result{}, networkError(transportErr)
 			}
 			engine.dump(ctx, request.Session, current, DumpTrigger{Reason: RetryNetwork, Attempt: attempts, Event: redactedMessage(transportErr.Error())})
-			if err := engine.prepareRetry(ctx, transientRetriesUsed+1, "", true); err != nil {
+			if err := engine.prepareRetry(ctx, probe, transientRetriesUsed+1, "", true); err != nil {
 				return Result{}, settlePrepareRetry(err, false)
 			}
 			holdingAttempt = false
@@ -228,12 +228,12 @@ func (engine *Engine) Run(ctx context.Context, request Request, hooks StreamHook
 					return Result{}, settleCancel()
 				}
 				if transientRetriesUsed >= maxTransientRetries {
-					engine.Retry.Failed(true)
+					engine.Retry.Failed(probe, true)
 					settled = true
 					return Result{}, networkError(readErr)
 				}
 				engine.dump(ctx, request.Session, current, DumpTrigger{Reason: RetryNetwork, Attempt: attempts, Event: redactedMessage(readErr.Error())})
-				if err := engine.prepareRetry(ctx, transientRetriesUsed+1, "", true); err != nil {
+				if err := engine.prepareRetry(ctx, probe, transientRetriesUsed+1, "", true); err != nil {
 					return Result{}, settlePrepareRetry(err, false)
 				}
 				holdingAttempt = false
@@ -244,13 +244,13 @@ func (engine *Engine) Run(ctx context.Context, request Request, hooks StreamHook
 			if !effortFloored && request.FloorEffort != nil && unsupportedEffort(mapped, body) {
 				floored, ok, floorErr := request.FloorEffort(current)
 				if floorErr != nil {
-					engine.Retry.Failed(false)
+					engine.Retry.Failed(probe, false)
 					settled = true
 					return Result{}, floorErr
 				}
 				if ok {
 					engine.dump(ctx, request.Session, current, DumpTrigger{Reason: RetryEffortFloor, Attempt: attempts})
-					if err := engine.prepareRetry(ctx, 1, "", false); err != nil {
+					if err := engine.prepareRetry(ctx, probe, 1, "", false); err != nil {
 						return Result{}, settlePrepareRetry(err, true)
 					}
 					current = floored
@@ -260,12 +260,12 @@ func (engine *Engine) Run(ctx context.Context, request Request, hooks StreamHook
 				}
 			}
 			if !mapped.Retryable || transientRetriesUsed >= maxTransientRetries {
-				engine.Retry.Failed(mapped.Retryable)
+				engine.Retry.Failed(probe, mapped.Retryable)
 				settled = true
 				return Result{}, &Error{Failure: mapped}
 			}
 			engine.dump(ctx, request.Session, current, DumpTrigger{Reason: RetryHTTP, Attempt: attempts})
-			if err := engine.prepareRetry(ctx, transientRetriesUsed+1, mapped.RetryAfter, true); err != nil {
+			if err := engine.prepareRetry(ctx, probe, transientRetriesUsed+1, mapped.RetryAfter, true); err != nil {
 				return Result{}, settlePrepareRetry(err, false)
 			}
 			holdingAttempt = false
@@ -273,9 +273,9 @@ func (engine *Engine) Run(ctx context.Context, request Request, hooks StreamHook
 			continue
 		}
 
-		attempt, err := engine.consume(ctx, request.Streaming, response, hooks, engine.now().Sub(streamStart))
+		attempt, err := engine.consume(ctx, request, response, hooks, engine.now().Sub(streamStart))
 		if err == nil {
-			engine.Retry.Succeeded()
+			engine.Retry.Succeeded(probe)
 			settled = true
 			attempt.result.Attempts = attempts
 			attempt.result.EffortFloorCount = effortFloorCount
@@ -289,19 +289,19 @@ func (engine *Engine) Run(ctx context.Context, request Request, hooks StreamHook
 		if attempt.committed {
 			var committedError *Error
 			if errors.As(err, &committedError) {
-				engine.Retry.Failed(committedError.Failure.Retryable)
+				engine.Retry.Failed(probe, committedError.Failure.Retryable)
 				settled = true
 			}
 			return Result{}, err
 		}
 		if errors.Is(err, reducer.ErrEmptyCompletion) {
 			if emptyRetriesUsed >= maxEmptyRetries {
-				engine.Retry.Failed(false)
+				engine.Retry.Failed(probe, false)
 				settled = true
 				return Result{}, emptyCompletionError()
 			}
 			engine.dump(ctx, request.Session, current, DumpTrigger{Reason: RetryEmptyCompletion, Attempt: attempts, Event: attempt.retryEvent})
-			if retryErr := engine.prepareRetry(ctx, emptyRetriesUsed+1, "", false); retryErr != nil {
+			if retryErr := engine.prepareRetry(ctx, probe, emptyRetriesUsed+1, "", false); retryErr != nil {
 				return Result{}, settlePrepareRetry(retryErr, true)
 			}
 			emptyRetriesUsed++
@@ -310,7 +310,7 @@ func (engine *Engine) Run(ctx context.Context, request Request, hooks StreamHook
 		var apiError *Error
 		if errors.As(err, &apiError) && apiError.Failure.Retryable && transientRetriesUsed < maxTransientRetries {
 			engine.dump(ctx, request.Session, current, DumpTrigger{Reason: RetryStream, Attempt: attempts, Event: attempt.retryEvent})
-			if retryErr := engine.prepareRetry(ctx, transientRetriesUsed+1, apiError.Failure.RetryAfter, true); retryErr != nil {
+			if retryErr := engine.prepareRetry(ctx, probe, transientRetriesUsed+1, apiError.Failure.RetryAfter, true); retryErr != nil {
 				return Result{}, settlePrepareRetry(retryErr, false)
 			}
 			holdingAttempt = false
@@ -318,7 +318,7 @@ func (engine *Engine) Run(ctx context.Context, request Request, hooks StreamHook
 			continue
 		}
 		if errors.As(err, &apiError) {
-			engine.Retry.Failed(apiError.Failure.Retryable)
+			engine.Retry.Failed(probe, apiError.Failure.Retryable)
 			settled = true
 		}
 		return Result{}, err
@@ -341,7 +341,8 @@ type attemptResult struct {
 	retryEvent json.RawMessage
 }
 
-func (engine *Engine) consume(ctx context.Context, streaming bool, response *http.Response, hooks StreamHooks, transportWait time.Duration) (attemptResult, error) {
+func (engine *Engine) consume(ctx context.Context, request Request, response *http.Response, hooks StreamHooks, transportWait time.Duration) (attemptResult, error) {
+	streaming := request.Streaming
 	closeBody := sync.OnceFunc(func() { _ = response.Body.Close() })
 	defer closeBody()
 	headers := response.Header.Clone()
@@ -353,7 +354,7 @@ func (engine *Engine) consume(ctx context.Context, streaming bool, response *htt
 	var firstEventAt, commitAt time.Time
 	if snapshot, ok := ratelimit.ParseHeaders(headers, now); ok {
 		ratelimit.ApplyResponseHeaders(headers, snapshot)
-		engine.rateLimit(snapshot)
+		engine.rateLimit(request.Session.CatalogScope, snapshot)
 	}
 
 	parser := codexstream.New(ctx, response.Body, codexstream.Options{})
@@ -416,7 +417,7 @@ func (engine *Engine) consume(ctx context.Context, streaming bool, response *htt
 				continue
 			}
 			ratelimit.ApplyResponseHeaders(headers, snapshot)
-			engine.rateLimit(snapshot)
+			engine.rateLimit(request.Session.CatalogScope, snapshot)
 		}
 		if final != nil {
 			continue
@@ -488,17 +489,17 @@ func semanticEvents(events []reducer.Event) bool {
 	return false
 }
 
-func (engine *Engine) prepareRetry(ctx context.Context, attempt int, retryAfter string, failureEvent bool) error {
+func (engine *Engine) prepareRetry(ctx context.Context, probe retry.Probe, attempt int, retryAfter string, failureEvent bool) error {
 	if retryAfter != "" {
 		if _, err := engine.Retry.Delay(attempt, retryAfter); err != nil {
 			if failureEvent {
-				engine.Retry.Failed(true)
+				engine.Retry.Failed(probe, true)
 			}
 			return wrapWaitError(err, retryAfter)
 		}
 	}
 	if failureEvent {
-		engine.Retry.Failed(true)
+		engine.Retry.Failed(probe, true)
 		if engine.Retry.Snapshot().State == retry.StateOpen {
 			return protectionError(retry.ErrCircuitOpen)
 		}
@@ -528,7 +529,8 @@ func (engine *Engine) dump(ctx context.Context, session upstream.Session, reques
 	}
 }
 
-func (engine *Engine) rateLimit(snapshot status.RateLimitSnapshot) {
+func (engine *Engine) rateLimit(scope string, snapshot status.RateLimitSnapshot) {
+	snapshot.Scope = scope
 	if engine.RateLimit != nil {
 		engine.RateLimit(snapshot)
 	}
@@ -571,15 +573,16 @@ func readAndClose(body io.ReadCloser) ([]byte, error) {
 
 func failureFromStream(raw []byte) failure.Failure {
 	statusCode := 0
+	type streamError struct {
+		Status int    `json:"status"`
+		Code   string `json:"code"`
+		Type   string `json:"type"`
+	}
 	var envelope struct {
-		Status int `json:"status"`
-		Error  struct {
-			Status int `json:"status"`
-		} `json:"error"`
+		streamError
+		Error    streamError `json:"error"`
 		Response struct {
-			Error struct {
-				Status int `json:"status"`
-			} `json:"error"`
+			Error streamError `json:"error"`
 		} `json:"response"`
 	}
 	if json.Unmarshal(raw, &envelope) == nil {
@@ -589,6 +592,15 @@ func failureFromStream(raw []byte) failure.Failure {
 			statusCode = envelope.Error.Status
 		} else if envelope.Status != 0 {
 			statusCode = envelope.Status
+		} else {
+			// Statusless Responses failures otherwise default to retryable 502.
+			// Replaying the same oversized prompt cannot make it fit.
+			for _, detail := range []streamError{envelope.Response.Error, envelope.Error, envelope.streamError} {
+				if detail.Code == "context_length_exceeded" || detail.Type == "invalid_request_error" {
+					statusCode = http.StatusBadRequest
+					break
+				}
+			}
 		}
 	}
 	return failure.FromHTTP(statusCode, raw, nil)

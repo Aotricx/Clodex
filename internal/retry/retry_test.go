@@ -107,8 +107,8 @@ func TestCircuitBreakerClosedOpenHalfOpen(t *testing.T) {
 	if _, err := controller.Allow(); err != nil {
 		t.Fatal(err)
 	}
-	controller.Failed(true)
-	controller.Failed(true)
+	controller.Failed(0, true)
+	controller.Failed(0, true)
 	if _, err := controller.Allow(); !errors.Is(err, ErrCircuitOpen) {
 		t.Fatalf("open Allow error = %v", err)
 	}
@@ -117,24 +117,32 @@ func TestCircuitBreakerClosedOpenHalfOpen(t *testing.T) {
 	}
 
 	clock.advance(10 * time.Second)
-	if _, err := controller.Allow(); err != nil {
+	probe, err := controller.Allow()
+	if err != nil {
 		t.Fatalf("half-open probe Allow = %v", err)
 	}
 	if _, err := controller.Allow(); !errors.Is(err, ErrCircuitOpen) {
 		t.Fatalf("concurrent half-open Allow = %v", err)
 	}
-	controller.Succeeded()
+	controller.Failed(0, false)
+	controller.Succeeded(0)
+	controller.Failed(0, true)
+	if snapshot := controller.Snapshot(); snapshot.State != StateHalfOpen {
+		t.Fatalf("stale attempt settled probe: %+v", snapshot)
+	}
+	controller.Succeeded(probe)
 	if snapshot := controller.Snapshot(); snapshot.State != StateClosed || snapshot.Failures != 0 {
 		t.Fatalf("closed snapshot = %+v", snapshot)
 	}
 
-	controller.Failed(true)
-	controller.Failed(true)
+	controller.Failed(0, true)
+	controller.Failed(0, true)
 	clock.advance(10 * time.Second)
-	if _, err := controller.Allow(); err != nil {
+	probe, err = controller.Allow()
+	if err != nil {
 		t.Fatal(err)
 	}
-	controller.Failed(true)
+	controller.Failed(probe, true)
 	if snapshot := controller.Snapshot(); snapshot.State != StateOpen || snapshot.OpenUntil == nil || !snapshot.OpenUntil.Equal(clock.Now().Add(10*time.Second)) {
 		t.Fatalf("reopened snapshot = %+v", snapshot)
 	}
@@ -143,8 +151,8 @@ func TestCircuitBreakerClosedOpenHalfOpen(t *testing.T) {
 func TestFailedTwiceWhileOpenKeepsFirstOpenUntil(t *testing.T) {
 	clock := newFakeClock(time.Now())
 	controller := newController(t, clock, func() float64 { return 0 })
-	controller.Failed(true)
-	controller.Failed(true)
+	controller.Failed(0, true)
+	controller.Failed(0, true)
 	first := controller.Snapshot()
 	if first.State != StateOpen || first.OpenUntil == nil {
 		t.Fatalf("open snapshot = %+v", first)
@@ -152,7 +160,7 @@ func TestFailedTwiceWhileOpenKeepsFirstOpenUntil(t *testing.T) {
 	deadline := *first.OpenUntil
 
 	clock.advance(time.Second)
-	controller.Failed(true)
+	controller.Failed(0, true)
 	second := controller.Snapshot()
 	if second.State != StateOpen || second.OpenUntil == nil || !second.OpenUntil.Equal(deadline) {
 		t.Fatalf("openUntil after Failed while Open = %v, want %s", second.OpenUntil, deadline)
@@ -163,7 +171,7 @@ func TestPermanentFailureDoesNotTripCircuit(t *testing.T) {
 	clock := newFakeClock(time.Now())
 	controller := newController(t, clock, func() float64 { return 0 })
 	for range 10 {
-		controller.Failed(false)
+		controller.Failed(0, false)
 	}
 	if snapshot := controller.Snapshot(); snapshot.State != StateClosed || snapshot.Failures != 0 {
 		t.Fatalf("snapshot = %+v", snapshot)

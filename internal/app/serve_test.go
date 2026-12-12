@@ -259,8 +259,8 @@ func TestRefreshHTTPStatusSyncsRetryBudgetAndCircuit(t *testing.T) {
 	if err := controller.ReserveRetry(); err != nil {
 		t.Fatal(err)
 	}
-	controller.Failed(true)
-	controller.Failed(true)
+	controller.Failed(0, true)
+	controller.Failed(0, true)
 
 	if err := refreshHTTPStatus(context.Background(), store, state, controller); err != nil {
 		t.Fatal(err)
@@ -326,4 +326,32 @@ type failReader struct{}
 
 func (failReader) Read([]byte) (int, error) {
 	return 0, errors.New("entropy unavailable")
+}
+
+func TestLogoutHidesPreviousRateLimit(t *testing.T) {
+	store := &auth.Store{Path: filepath.Join(t.TempDir(), "auth.json")}
+	state := clodexstatus.New("test")
+	token := appTestJWT(t, map[string]any{"chatgpt_account_id": "first", "exp": time.Now().Add(time.Hour).Unix()})
+	data := fmt.Sprintf(`{"auth_mode":"chatgpt","tokens":{"id_token":%q,"access_token":%q,"refresh_token":"test"},"last_refresh":%q}`, token, token, time.Now().UTC().Format(time.RFC3339Nano))
+	if err := os.WriteFile(store.Path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := refreshAuthStatus(store, state); err != nil {
+		t.Fatal(err)
+	}
+	rate := clodexstatus.RateLimitSnapshot{Scope: store.CatalogScope(), LimitReached: true}
+	state.SetRateLimit(rate)
+	if state.Snapshot().RateLimit == nil {
+		t.Fatal("missing initial rate")
+	}
+	if err := os.Remove(store.Path); err != nil {
+		t.Fatal(err)
+	}
+	if err := refreshAuthStatus(store, state); err != nil {
+		t.Fatal(err)
+	}
+	state.SetRateLimit(rate) // last event of the old in-flight request
+	if state.Snapshot().RateLimit != nil {
+		t.Fatal("logged-out status retained previous workspace limits")
+	}
 }

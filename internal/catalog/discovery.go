@@ -378,6 +378,8 @@ func (m *Manager) resolveSlow(ctx context.Context, cached *Catalog, cacheErr err
 	if fallbackErr != nil {
 		return Resolution{}, fmt.Errorf("resolve Codex catalog: load embedded fallback: %w", fallbackErr)
 	}
+	// Keep inference retries scoped even when discovery is offline.
+	fallback.CacheScope = currentScope
 	return Resolution{
 		Catalog:    fallback,
 		Source:     SourceFallback,

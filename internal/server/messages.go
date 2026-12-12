@@ -142,6 +142,7 @@ func (service *MessagesService) ServeHTTP(writer http.ResponseWriter, request *h
 		return
 	}
 
+	session.CatalogScope = resolution.Catalog.CacheScope
 	turn := engine.Request{
 		Session: session, Wire: prepared.Translation.Request, Streaming: decoded.Stream,
 		FloorEffort: effortFloor(prepared.Selection.Model),

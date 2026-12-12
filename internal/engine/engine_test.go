@@ -411,7 +411,7 @@ func TestCanceledHalfOpenProbeDoesNotStick(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	controller.Failed(true)
+	controller.Failed(0, true)
 	clock.advance(time.Minute)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -460,7 +460,7 @@ func TestEmptyCompletionExhaustionReleasesHalfOpenProbe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	controller.Failed(true)
+	controller.Failed(0, true)
 	clock.advance(time.Minute)
 
 	empty := 0
@@ -491,7 +491,7 @@ func TestEmptyCompletionBudgetExhaustionReleasesHalfOpenProbe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	controller.Failed(true)
+	controller.Failed(0, true)
 	clock.advance(time.Minute)
 
 	empty := 10
@@ -521,7 +521,7 @@ func TestOverlongRetryAfterReleasesHalfOpenProbe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	controller.Failed(true)
+	controller.Failed(0, true)
 	clock.advance(time.Minute)
 
 	engine := &Engine{
@@ -554,7 +554,7 @@ func TestEmptyCompletionRetryHoldsHalfOpenProbe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	controller.Failed(true)
+	controller.Failed(0, true)
 	if snapshot := controller.Snapshot(); snapshot.State != retry.StateOpen {
 		t.Fatalf("precondition: circuit state = %s, want open", snapshot.State)
 	}
@@ -1075,4 +1075,35 @@ func (transport *diagnosticTransport) DumpRetry(_ context.Context, session upstr
 	transport.mu.Lock()
 	defer transport.mu.Unlock()
 	transport.diagnostics = append(transport.diagnostics, diagnosticRecord{session: session, request: request, reason: reason, attempt: attempt, event: bytes.Clone(event)})
+}
+
+func TestContextOverflowDoesNotRetryFullHistory(t *testing.T) {
+	for _, raw := range []string{
+		`{"type":"response.failed","response":{"error":{"code":"context_length_exceeded","message":"Input exceeds the context window"}}}`,
+		`{"type":"error","code":"context_length_exceeded","message":"Input exceeds the context window"}`,
+	} {
+		transport := &scriptedTransport{fallback: reply{body: []byte("data: " + raw + "\n\n")}}
+		engine := newTestEngine(t, transport)
+		_, err := engine.Run(t.Context(), testRequest(true), StreamHooks{})
+		var apiError *Error
+		if !errors.As(err, &apiError) || apiError.Failure.StatusCode != 400 || transport.Attempts() != 1 || apiError.Failure.Message != "Input exceeds the context window" {
+			t.Errorf("got %v after %d attempts", err, transport.Attempts())
+		}
+	}
+}
+
+func TestLateSuccessCannotCloseCircuitDuringCooldown(t *testing.T) {
+	transport := &scriptedTransport{fallback: reply{body: successText("late")}}
+	engine := newTestEngineWithThreshold(t, transport, 1)
+	_, err := engine.Run(t.Context(), testRequest(true), StreamHooks{Ready: func(http.Header) error {
+		// Another request fails while this one is still streaming.
+		engine.Retry.Failed(0, true)
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.Retry.Allow(); !errors.Is(err, retry.ErrCircuitOpen) {
+		t.Fatalf("late completion bypassed cooldown: %v", err)
+	}
 }

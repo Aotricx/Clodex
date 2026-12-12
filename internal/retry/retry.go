@@ -201,9 +201,12 @@ func (controller *Controller) Wait(ctx context.Context, attempt int, retryAfter 
 
 // Failed records a retryable transport/upstream failure. Permanent failures
 // never contribute to the breaker and release a half-open probe.
-func (controller *Controller) Failed(retryable bool) {
+func (controller *Controller) Failed(probe Probe, retryable bool) {
 	controller.mu.Lock()
 	defer controller.mu.Unlock()
+	if !controller.ownsAttempt(probe) {
+		return
+	}
 	if !retryable {
 		if controller.state == StateHalfOpen {
 			controller.resetLocked()
@@ -211,9 +214,6 @@ func (controller *Controller) Failed(retryable bool) {
 		return
 	}
 	controller.failures++
-	if controller.state == StateOpen {
-		return
-	}
 	if controller.state == StateHalfOpen || controller.failures >= controller.config.FailureThreshold {
 		controller.state = StateOpen
 		controller.openUntil = controller.clock.Now().Add(controller.config.CircuitCooldown)
@@ -222,10 +222,19 @@ func (controller *Controller) Failed(retryable bool) {
 }
 
 // Succeeded closes the breaker and resets its consecutive failure count.
-func (controller *Controller) Succeeded() {
+func (controller *Controller) Succeeded(probe Probe) {
 	controller.mu.Lock()
-	controller.resetLocked()
-	controller.mu.Unlock()
+	defer controller.mu.Unlock()
+	if controller.ownsAttempt(probe) {
+		controller.resetLocked()
+	}
+}
+
+// A slow request admitted before the breaker tripped cannot cancel a
+// cooldown or settle the single recovery probe. Caller holds mu.
+func (controller *Controller) ownsAttempt(probe Probe) bool {
+	return controller.state == StateClosed && probe == 0 ||
+		controller.state == StateHalfOpen && probe != 0 && probe == controller.halfProbe
 }
 
 // Snapshot returns race-safe retry state.

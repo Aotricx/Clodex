@@ -1,6 +1,33 @@
 # GPT-6 verification
 
-## Codex 0.172.0
+## GPT-6.3 Astra with Codex 0.177.3
+
+On 2026-12-12 authenticated discovery returned 12 models with the old 0.172.0
+pin and 13 with [0.177.3](https://github.com/openai/codex/releases/tag/rust-v0.177.3).
+The latter advertised GPT-6.3 Astra with a 272,000-token active window, 872,000
+maximum and low default effort. The same version is sent for inference.
+The fallback contains only fields selected by the catalog model type.
+
+All 16 canonical Astra IDs returned the requested text marker on one account.
+This verifies request acceptance, including priority requests. Actual speed
+and billing depend on the service. Separate probes returned signed thinking,
+identified both colors in a synthetic PNG, transcribed synthetic WAV and MP3
+speech, and called two tools in parallel and used both results in the next turn.
+The audio estimate of 20 tokens per second comes from comparing 1.88 s and
+11.29 s WAV inputs. No long-context capacity test was performed.
+
+The live proxy smoke test passed for buffered and streaming text, forced tool
+use with replay, and parallel calls. Astra also transcribed a WAV returned by
+a tool. Claude Code 2.1.337 used Read and returned an exact random marker in
+two turns with no permission denials. It logged `unrecognized_model` and
+reported the wrapper's 1M context. The launcher sets
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW=272000` for Astra.
+
+To repeat the proxy smoke test, set `CLODEX_LIVE_TESTS=1`, set
+`CLODEX_LIVE_BASE_URL` to your running proxy URL, and run
+`CLODEX_LIVE_MODEL=gpt-6.3-astra:low go test -v -count=1 ./internal/livesmoke`.
+
+## Earlier verification with Codex 0.172.0
 
 Authenticated discovery on 2026-12-01 returned 12 models and 160 canonical model IDs after
 effort and speed suffix expansion. GPT-6.2 Sol and Astra first appeared in probes advertising

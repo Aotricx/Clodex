@@ -247,6 +247,19 @@ func decodeContentBlock(raw json.RawMessage, path string) (ContentBlock, error) 
 			return ContentBlock{}, err
 		}
 		block.Text = &TextBlock{Text: text, CacheControl: cache}
+	case "audio":
+		source, err := decodeBase64OrURLSource(object, path, func(mime string) bool { return mime == "audio/wav" || mime == "audio/mpeg" })
+		if err != nil {
+			return ContentBlock{}, err
+		}
+		if source.Type != "base64" {
+			return ContentBlock{}, invalidRequest("%s.audio requires a base64 source", path)
+		}
+		cache, err := optionalCacheControl(object, "cache_control", path+".cache_control")
+		if err != nil {
+			return ContentBlock{}, err
+		}
+		block.Audio = &AudioBlock{Source: source, CacheControl: cache}
 	case "image":
 		image, err := decodeImageBlock(object, path)
 		if err != nil {
@@ -670,11 +683,11 @@ func validateContentPlacement(blocks []ContentBlock, placement, path string) err
 		case "system":
 			allowed = block.Text != nil
 		case "user":
-			allowed = block.Text != nil || block.Image != nil || block.Document != nil || block.SearchResult != nil || block.ToolResult != nil
+			allowed = block.Text != nil || block.Image != nil || block.Audio != nil || block.Document != nil || block.SearchResult != nil || block.ToolResult != nil
 		case "assistant":
 			allowed = block.Text != nil || block.ToolUse != nil || block.Thinking != nil || block.RedactedThinking != nil
 		case "tool_result":
-			allowed = block.Text != nil || block.Image != nil || block.Document != nil || block.SearchResult != nil
+			allowed = block.Text != nil || block.Image != nil || block.Audio != nil || block.Document != nil || block.SearchResult != nil
 		case "search_result":
 			allowed = block.Text != nil
 		}
