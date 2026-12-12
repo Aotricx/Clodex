@@ -39,6 +39,8 @@ const (
 type Session struct {
 	SessionID string
 	ThreadID  string
+	// CatalogScope pins all attempts for a turn to its original credentials.
+	CatalogScope string
 }
 
 // AuthenticationError marks credential load/refresh failures so orchestration
@@ -107,7 +109,14 @@ func (c *Client) Stream(ctx context.Context, session Session, request codexwire.
 	if err != nil {
 		return nil, &AuthenticationError{Err: err}
 	}
+	scope := session.CatalogScope
+	if scope == "" {
+		scope = credentials.CatalogScope()
+	}
 	attempt := func(attemptContext context.Context, credentials auth.Credentials) (*http.Response, *http.Request, error) {
+		if credentials.CatalogScope() != scope {
+			return nil, nil, &AuthenticationError{Err: errors.New("Codex account or plan changed during the request; start a new turn")}
+		}
 		httpRequest, requestErr := http.NewRequestWithContext(attemptContext, http.MethodPost, endpoint.String(), bytes.NewReader(body))
 		if requestErr != nil {
 			return nil, nil, fmt.Errorf("create Codex request: %w", requestErr)

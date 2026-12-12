@@ -259,8 +259,8 @@ func TestRefreshHTTPStatusSyncsRetryBudgetAndCircuit(t *testing.T) {
 	if err := controller.ReserveRetry(); err != nil {
 		t.Fatal(err)
 	}
-	controller.Failed(true)
-	controller.Failed(true)
+	controller.Failed(0, true)
+	controller.Failed(0, true)
 
 	if err := refreshHTTPStatus(context.Background(), store, state, controller); err != nil {
 		t.Fatal(err)
