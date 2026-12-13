@@ -222,6 +222,15 @@ func TestManagerResolutionOrderAndHonestTelemetry(t *testing.T) {
 		if got.Source != SourceCache || got.Age != time.Minute || got.Catalog.Models[0].Slug != "fresh-cache" || calls.Load() != 0 || got.LiveError != nil || got.CacheError != nil {
 			t.Fatalf("resolution = %#v", got)
 		}
+		// A second Clodex process can refresh the shared file during our TTL.
+		cached.Models[0].Slug = "new-catalog"
+		if err := Save(path, cached); err != nil {
+			t.Fatal(err)
+		}
+		updated, err := manager.Resolve(t.Context())
+		if err != nil || updated.Source != SourceCache || updated.Catalog.Models[0].Slug != "new-catalog" || calls.Load() != 0 {
+			t.Fatalf("replacement cache: %s, %v", updated.Source, err)
+		}
 	})
 
 	t.Run("live success wins and atomically refreshes cache", func(t *testing.T) {
@@ -573,7 +582,7 @@ func liveManager(t *testing.T, now time.Time, cachePath string, status int, body
 	return manager, &calls, server.Close
 }
 
-func discoveryAuth(t *testing.T, now time.Time, accountID string, oauthClient *oauth.Client) (*auth.Coordinator, string) {
+func discoveryAuth(t testing.TB, now time.Time, accountID string, oauthClient *oauth.Client) (*auth.Coordinator, string) {
 	t.Helper()
 	access := discoveryJWT(t, map[string]any{"exp": now.Add(time.Hour).Unix(), "generation": "old"})
 	id := discoveryJWT(t, map[string]any{"exp": now.Add(time.Hour).Unix(), "https://api.openai.com/auth": map[string]any{"chatgpt_account_id": accountID}})
@@ -584,7 +593,7 @@ func discoveryAuth(t *testing.T, now time.Time, accountID string, oauthClient *o
 	return &auth.Coordinator{Store: store, OAuth: oauthClient, Now: func() time.Time { return now }}, access
 }
 
-func discoveryJWT(t *testing.T, payload map[string]any) string {
+func discoveryJWT(t testing.TB, payload map[string]any) string {
 	t.Helper()
 	header, _ := json.Marshal(map[string]any{"alg": "none", "typ": "JWT"})
 	body, err := json.Marshal(payload)
@@ -734,5 +743,29 @@ func TestManagerRejectsCatalogWhenAccountChangesDuringDiscovery(t *testing.T) {
 	}
 	if after, err := manager.Resolve(t.Context()); err != nil || after.Source != SourceCache || after.Catalog.Models[0].Slug != "model-account-second" {
 		t.Fatalf("previous account changed current cache: source=%q err=%v", after.Source, err)
+	}
+}
+
+func BenchmarkResolveFreshCatalog(b *testing.B) {
+	now := time.Now()
+	coordinator, _ := discoveryAuth(b, now, "workspace", nil)
+	cat, err := LoadFallback()
+	if err != nil {
+		b.Fatal(err)
+	}
+	cat.CacheScope = coordinator.Store.CatalogScope()
+	cat.ClientVersion = ClientVersion
+	cat.FetchedAt = now
+	path := filepath.Join(b.TempDir(), "models.json")
+	if err := Save(path, cat); err != nil {
+		b.Fatal(err)
+	}
+	manager := &Manager{CachePath: path, Discovery: &DiscoveryClient{Auth: coordinator, Endpoint: "invalid"}}
+	b.ReportAllocs()
+	for b.Loop() {
+		result, err := manager.Resolve(b.Context())
+		if err != nil || result.Source != SourceCache {
+			b.Fatalf("cache miss: %s, %v", result.Source, err)
+		}
 	}
 }

@@ -3,6 +3,7 @@
 package anthropicstream
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,6 +35,7 @@ type openBlock struct {
 // goroutines; caller cancellation interrupts through the supplied writer.
 type Encoder struct {
 	writer io.Writer
+	frame  bytes.Buffer
 	flush  func() error
 	id     string
 	model  string
@@ -225,16 +227,12 @@ func (e *Encoder) contentStart(event reducer.Event) error {
 	default:
 		return fmt.Errorf("%w: unsupported block type %q", ErrInvalidEvent, event.Block.Type)
 	}
-	raw, err := json.Marshal(block)
-	if err != nil {
-		return err
-	}
 	e.open[event.Index] = state
 	return e.emit("content_block_start", struct {
-		Type         string          `json:"type"`
-		Index        int             `json:"index"`
-		ContentBlock json.RawMessage `json:"content_block"`
-	}{Type: "content_block_start", Index: event.Index, ContentBlock: raw})
+		Type         string `json:"type"`
+		Index        int    `json:"index"`
+		ContentBlock any    `json:"content_block"`
+	}{Type: "content_block_start", Index: event.Index, ContentBlock: block})
 }
 
 func (e *Encoder) contentDelta(event reducer.Event) error {
@@ -285,15 +283,11 @@ func (e *Encoder) emitDelta(index int, deltaType reducer.DeltaType, text string)
 	default:
 		return fmt.Errorf("%w: unsupported delta type %q", ErrInvalidEvent, deltaType)
 	}
-	raw, err := json.Marshal(delta)
-	if err != nil {
-		return err
-	}
 	return e.emit("content_block_delta", struct {
-		Type  string          `json:"type"`
-		Index int             `json:"index"`
-		Delta json.RawMessage `json:"delta"`
-	}{Type: "content_block_delta", Index: index, Delta: raw})
+		Type  string `json:"type"`
+		Index int    `json:"index"`
+		Delta any    `json:"delta"`
+	}{Type: "content_block_delta", Index: index, Delta: delta})
 }
 
 func (e *Encoder) contentStop(event reducer.Event) error {
@@ -361,18 +355,17 @@ func (e *Encoder) terminal(terminal *reducer.Terminal) error {
 }
 
 func (e *Encoder) emit(event string, payload any) error {
-	data, err := json.Marshal(payload)
-	if err != nil {
+	e.frame.Reset()
+	e.frame.WriteString("event: ")
+	e.frame.WriteString(event)
+	e.frame.WriteString("\ndata: ")
+	// Encode supplies the data line's newline. Write the blank delimiter
+	// before sending the complete frame in one synchronous write.
+	if err := json.NewEncoder(&e.frame).Encode(payload); err != nil {
 		return fmt.Errorf("encode Anthropic %s: %w", event, err)
 	}
-	frame := make([]byte, 0, len(event)+len(data)+16)
-	frame = append(frame, "event: "...)
-	frame = append(frame, event...)
-	frame = append(frame, '\n')
-	frame = append(frame, "data: "...)
-	frame = append(frame, data...)
-	frame = append(frame, '\n', '\n')
-	if err := writeAll(e.writer, frame); err != nil {
+	e.frame.WriteByte('\n')
+	if err := writeAll(e.writer, e.frame.Bytes()); err != nil {
 		return fmt.Errorf("write Anthropic %s: %w", event, err)
 	}
 	if e.flush != nil {

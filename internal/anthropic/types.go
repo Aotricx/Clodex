@@ -26,19 +26,20 @@ type MessageRequest struct {
 	Metadata      *Metadata
 	CacheControl  *CacheControl
 	Extra         map[string]json.RawMessage
-	Raw           json.RawMessage
 }
 
 // Message is one user or assistant turn.
 type Message struct {
-	Role    string
-	Content []ContentBlock
-	Raw     json.RawMessage
+	UnknownFields int `json:"-"`
+	Role          string
+	Content       []ContentBlock
+	Raw           json.RawMessage
 }
 
 // ContentBlock is the ordered content union. Unknown and server-side variants
-// have only Type and Raw populated so translation can map or warn later.
+// retain their original Type and Raw so translation can map or warn later.
 type ContentBlock struct {
+	UnknownFields    int `json:"-"`
 	Type             string
 	Text             *TextBlock
 	Image            *ImageBlock
@@ -74,10 +75,11 @@ type ImageBlock struct {
 }
 
 type ImageSource struct {
-	Type      string
-	MediaType string
-	Data      string
-	URL       string
+	UnknownFields int `json:"-"`
+	Type          string
+	MediaType     string
+	Data          string
+	URL           string
 }
 
 type DocumentBlock struct {
@@ -87,10 +89,11 @@ type DocumentBlock struct {
 }
 
 type DocumentSource struct {
-	Type      string `json:"type"`
-	MediaType string `json:"media_type,omitempty"`
-	Data      string `json:"data,omitempty"`
-	URL       string `json:"url,omitempty"`
+	UnknownFields int    `json:"-"`
+	Type          string `json:"type"`
+	MediaType     string `json:"media_type,omitempty"`
+	Data          string `json:"data,omitempty"`
+	URL           string `json:"url,omitempty"`
 }
 
 type SearchResultBlock struct {
@@ -125,17 +128,19 @@ type RedactedThinkingBlock struct {
 
 // Tool represents either a decoded custom tool or an opaque server tool.
 type Tool struct {
-	Type         string
-	Name         string
-	Description  string
-	InputSchema  json.RawMessage
-	Strict       bool
-	CacheControl *CacheControl
-	Unknown      bool
-	Raw          json.RawMessage
+	UnknownFields int `json:"-"`
+	Type          string
+	Name          string
+	Description   string
+	InputSchema   json.RawMessage
+	Strict        bool
+	CacheControl  *CacheControl
+	Unknown       bool
+	Raw           json.RawMessage
 }
 
 type ToolChoice struct {
+	UnknownFields          int `json:"-"`
 	Type                   string
 	Name                   string
 	DisableParallelToolUse *bool
@@ -143,21 +148,24 @@ type ToolChoice struct {
 }
 
 type ThinkingConfig struct {
-	Type         string
-	BudgetTokens int64
-	Display      string
-	Raw          json.RawMessage
+	UnknownFields int `json:"-"`
+	Type          string
+	BudgetTokens  int64
+	Display       string
+	Raw           json.RawMessage
 }
 
 type OutputConfig struct {
-	Effort string
-	Format *JSONOutputFormat
-	Raw    json.RawMessage
+	UnknownFields int `json:"-"`
+	Effort        string
+	Format        *JSONOutputFormat
+	Raw           json.RawMessage
 }
 
 type JSONOutputFormat struct {
-	Schema json.RawMessage
-	Raw    json.RawMessage
+	UnknownFields int `json:"-"`
+	Schema        json.RawMessage
+	Raw           json.RawMessage
 }
 
 type Metadata struct {
@@ -166,9 +174,10 @@ type Metadata struct {
 }
 
 type CacheControl struct {
-	Type string
-	TTL  string
-	Raw  json.RawMessage
+	UnknownFields int `json:"-"`
+	Type          string
+	TTL           string
+	Raw           json.RawMessage
 }
 
 // ErrorResponse is the Anthropic JSON error envelope.

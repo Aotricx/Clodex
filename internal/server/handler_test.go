@@ -367,7 +367,7 @@ func testHandler(t *testing.T, resolver CatalogResolver) (*Handler, *clodexstatu
 	return handler, state
 }
 
-func fallbackResolver(t *testing.T) CatalogResolver {
+func fallbackResolver(t testing.TB) CatalogResolver {
 	t.Helper()
 	cat, err := catalog.LoadFallback()
 	if err != nil {

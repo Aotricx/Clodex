@@ -260,6 +260,11 @@ func limitJSONBody(writer http.ResponseWriter, request *http.Request) bool {
 		return false
 	}
 	request.Body = http.MaxBytesReader(writer, request.Body, maxJSONBodyBytes)
+	// net/http enforces the declared length. Decode directly from that
+	// bounded stream. Only chunked bodies need a size check before dispatch.
+	if request.ContentLength >= 0 {
+		return true
+	}
 	body, err := io.ReadAll(request.Body)
 	_ = request.Body.Close()
 	if err != nil {

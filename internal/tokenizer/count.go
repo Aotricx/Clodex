@@ -2,7 +2,7 @@
 package tokenizer
 
 import (
-	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -13,6 +13,7 @@ import (
 	_ "image/png"
 	"math"
 	"strings"
+	"sync"
 
 	"github.com/Aotricx/Clodex/internal/codexwire"
 	tiktoken "github.com/tiktoken-go/tokenizer"
@@ -33,6 +34,11 @@ var errUninitialized = errors.New("tokenizer: uninitialized counter")
 // concurrent use.
 type Counter struct {
 	codec tiktoken.Codec
+
+	// Follow-up turns replay most of the same history. Keep only digests
+	// and exact text counts, never prompts or the serialized input.
+	mu     sync.Mutex
+	counts map[[sha256.Size]byte]int
 }
 
 // New constructs a counter from the dependency's compiled o200k_base
@@ -42,7 +48,7 @@ func New() (*Counter, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tokenizer: load o200k_base: %w", err)
 	}
-	return &Counter{codec: codec}, nil
+	return &Counter{codec: codec, counts: make(map[[sha256.Size]byte]int)}, nil
 }
 
 // CountRequest counts only translated model-visible semantics: instructions,
@@ -58,7 +64,7 @@ func (c *Counter) CountRequest(request codexwire.Request) (int, error) {
 		return 0, errUninitialized
 	}
 
-	total, err := c.countText(request.Instructions)
+	total, err := c.countText([]byte(request.Instructions))
 	if err != nil {
 		return 0, fmt.Errorf("tokenizer: count instructions: %w", err)
 	}
@@ -103,14 +109,32 @@ func (c *Counter) countJSON(value any) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("marshal model-visible structure: %w", err)
 	}
-	return c.countText(string(serialized))
+	return c.countText(serialized)
 }
 
-func (c *Counter) countText(text string) (int, error) {
-	count, err := c.codec.Count(text)
+func (c *Counter) countText(text []byte) (int, error) {
+	if len(text) == 0 {
+		return 0, nil
+	}
+	key := sha256.Sum256(text)
+	c.mu.Lock()
+	count, ok := c.counts[key]
+	c.mu.Unlock()
+	if ok {
+		return count, nil
+	}
+	// Tokenize outside the lock so unrelated conversations can progress.
+	count, err := c.codec.Count(string(text))
 	if err != nil {
 		return 0, fmt.Errorf("o200k_base: %w", err)
 	}
+	const maxCounts = 4096
+	c.mu.Lock()
+	if len(c.counts) >= maxCounts {
+		clear(c.counts)
+	}
+	c.counts[key] = count
+	c.mu.Unlock()
 	return count, nil
 }
 
@@ -315,14 +339,13 @@ func inlineBase64Image(url string) (prefix string, payload string, ok bool) {
 }
 
 func imagePatches(payload string) (int, bool) {
-	decoded, err := base64.StdEncoding.DecodeString(payload)
-	if err != nil {
-		decoded, err = base64.RawStdEncoding.DecodeString(payload)
+	// The request decoder has already validated the base64. Decode only
+	// as far as the image header instead of allocating the entire screenshot.
+	encoding := base64.StdEncoding
+	if len(payload)%4 != 0 {
+		encoding = base64.RawStdEncoding
 	}
-	if err != nil {
-		return 0, false
-	}
-	configuration, _, err := image.DecodeConfig(bytes.NewReader(decoded))
+	configuration, _, err := image.DecodeConfig(base64.NewDecoder(encoding, strings.NewReader(payload)))
 	if err != nil || configuration.Width <= 0 || configuration.Height <= 0 {
 		return 0, false
 	}

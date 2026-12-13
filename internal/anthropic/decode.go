@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -33,8 +34,11 @@ func DecodeCountTokensRequest(r io.Reader) (*MessageRequest, error) {
 
 func decodeRequest(r io.Reader, requireMaxTokens bool) (*MessageRequest, error) {
 	decoder := json.NewDecoder(r)
-	var raw json.RawMessage
-	if err := decoder.Decode(&raw); err != nil {
+	var object map[string]json.RawMessage
+	if err := decoder.Decode(&object); err != nil {
+		if _, ok := err.(*json.UnmarshalTypeError); ok {
+			return nil, invalidRequest("request must be an object")
+		}
 		return nil, invalidRequest("body must contain valid JSON: %v", err)
 	}
 	var trailing json.RawMessage
@@ -45,11 +49,13 @@ func decodeRequest(r io.Reader, requireMaxTokens bool) (*MessageRequest, error) 
 		return nil, invalidRequest("body has invalid trailing data: %v", err)
 	}
 
-	object, err := decodeObject(raw, "request")
-	if err != nil {
-		return nil, err
+	if object == nil {
+		return nil, invalidRequest("request must be an object")
 	}
-	req := &MessageRequest{Raw: cloneRaw(raw), Extra: make(map[string]json.RawMessage)}
+	// json.RawMessage owns its decoded bytes. Keep those slices directly
+	// where translation needs them instead of cloning the whole history.
+	var err error
+	req := &MessageRequest{Extra: make(map[string]json.RawMessage)}
 
 	if req.Model, err = requiredNonemptyString(object, "model", "model"); err != nil {
 		return nil, err
@@ -155,7 +161,7 @@ func decodeRequest(r io.Reader, requireMaxTokens bool) (*MessageRequest, error) 
 	}
 	for key, value := range object {
 		if _, known := knownRequestFields[key]; !known {
-			req.Extra[key] = cloneRaw(value)
+			req.Extra[key] = value
 		}
 	}
 	return req, nil
@@ -191,7 +197,7 @@ func decodeMessage(raw json.RawMessage, path string) (Message, error) {
 	if err := validateContentPlacement(content, role, path+".content"); err != nil {
 		return Message{}, err
 	}
-	return Message{Role: role, Content: content, Raw: cloneRaw(raw)}, nil
+	return Message{Role: role, Content: content, Raw: raw, UnknownFields: unknownFields(object, "role", "content")}, nil
 }
 
 func decodeContent(raw json.RawMessage, path string) ([]ContentBlock, error) {
@@ -235,9 +241,10 @@ func decodeContentBlock(raw json.RawMessage, path string) (ContentBlock, error) 
 		return ContentBlock{}, err
 	}
 	decodedType := strings.ToLower(blockType)
-	block := ContentBlock{Type: blockType, Raw: cloneRaw(raw)}
+	block := ContentBlock{Type: blockType, Raw: raw}
 	switch decodedType {
 	case "text":
+		block.UnknownFields = unknownFields(object, "type", "text", "cache_control")
 		text, err := requiredString(object, "text", path+".text")
 		if err != nil {
 			return ContentBlock{}, err
@@ -248,6 +255,7 @@ func decodeContentBlock(raw json.RawMessage, path string) (ContentBlock, error) 
 		}
 		block.Text = &TextBlock{Text: text, CacheControl: cache}
 	case "audio":
+		block.UnknownFields = unknownFields(object, "type", "source", "cache_control")
 		source, err := decodeBase64OrURLSource(object, path, func(mime string) bool { return mime == "audio/wav" || mime == "audio/mpeg" })
 		if err != nil {
 			return ContentBlock{}, err
@@ -261,36 +269,42 @@ func decodeContentBlock(raw json.RawMessage, path string) (ContentBlock, error) 
 		}
 		block.Audio = &AudioBlock{Source: source, CacheControl: cache}
 	case "image":
+		block.UnknownFields = unknownFields(object, "type", "source", "cache_control")
 		image, err := decodeImageBlock(object, path)
 		if err != nil {
 			return ContentBlock{}, err
 		}
 		block.Image = image
 	case "document":
+		block.UnknownFields = unknownFields(object, "type", "source", "title", "cache_control")
 		document, err := decodeDocumentBlock(object, path)
 		if err != nil {
 			return ContentBlock{}, err
 		}
 		block.Document = document
 	case "search_result":
+		block.UnknownFields = unknownFields(object, "type", "source", "title", "content", "cache_control")
 		searchResult, err := decodeSearchResultBlock(object, path)
 		if err != nil {
 			return ContentBlock{}, err
 		}
 		block.SearchResult = searchResult
 	case "tool_use":
+		block.UnknownFields = unknownFields(object, "type", "id", "name", "input", "cache_control")
 		toolUse, err := decodeToolUseBlock(object, path)
 		if err != nil {
 			return ContentBlock{}, err
 		}
 		block.ToolUse = toolUse
 	case "tool_result":
+		block.UnknownFields = unknownFields(object, "type", "tool_use_id", "content", "is_error", "cache_control")
 		toolResult, err := decodeToolResultBlock(object, path)
 		if err != nil {
 			return ContentBlock{}, err
 		}
 		block.ToolResult = toolResult
 	case "thinking":
+		block.UnknownFields = unknownFields(object, "type", "thinking", "signature")
 		thinking, err := requiredString(object, "thinking", path+".thinking")
 		if err != nil {
 			return ContentBlock{}, err
@@ -300,7 +314,10 @@ func decodeContentBlock(raw json.RawMessage, path string) (ContentBlock, error) 
 			return ContentBlock{}, err
 		}
 		block.Thinking = &ThinkingBlock{Thinking: thinking, Signature: signature}
+	case "server_tool_use":
+		block.UnknownFields = unknownFields(object, "type", "id", "name", "input")
 	case "redacted_thinking":
+		block.UnknownFields = unknownFields(object, "type", "data")
 		data, err := requiredNonemptyString(object, "data", path+".data")
 		if err != nil {
 			return ContentBlock{}, err
@@ -383,7 +400,7 @@ func decodeBase64OrURLSource(object map[string]json.RawMessage, path string, sup
 	if err != nil {
 		return DocumentSource{}, err
 	}
-	source := DocumentSource{Type: sourceType}
+	source := DocumentSource{Type: sourceType, UnknownFields: unknownFields(sourceObject, "type", "media_type", "data", "url")}
 	switch sourceType {
 	case "base64":
 		source.MediaType, err = requiredNonemptyString(sourceObject, "media_type", path+".source.media_type")
@@ -438,7 +455,7 @@ func decodeToolUseBlock(object map[string]json.RawMessage, path string) (*ToolUs
 	if err != nil {
 		return nil, err
 	}
-	return &ToolUseBlock{ID: id, Name: name, Input: cloneRaw(input), CacheControl: cache}, nil
+	return &ToolUseBlock{ID: id, Name: name, Input: input, CacheControl: cache}, nil
 }
 
 func decodeToolResultBlock(object map[string]json.RawMessage, path string) (*ToolResultBlock, error) {
@@ -485,7 +502,7 @@ func decodeTools(raw json.RawMessage) ([]Tool, error) {
 		if err != nil {
 			return nil, err
 		}
-		tool := Tool{Raw: cloneRaw(value)}
+		tool := Tool{Raw: value}
 		if typeRaw, present := object["type"]; present {
 			if err := json.Unmarshal(typeRaw, &tool.Type); err != nil || tool.Type == "" {
 				return nil, invalidRequest("%s.type must be a nonempty string", path)
@@ -511,7 +528,8 @@ func decodeTools(raw json.RawMessage) ([]Tool, error) {
 		if _, err := decodeObject(schema, path+".input_schema"); err != nil {
 			return nil, err
 		}
-		tool.InputSchema = cloneRaw(schema)
+		tool.InputSchema = schema
+		tool.UnknownFields = unknownFields(object, "type", "name", "description", "input_schema", "strict", "cache_control")
 		if strict, present := object["strict"]; present && !isNull(strict) {
 			if json.Unmarshal(strict, &tool.Strict) != nil {
 				return nil, invalidRequest("%s.strict must be a boolean", path)
@@ -538,7 +556,7 @@ func decodeToolChoice(raw json.RawMessage) (*ToolChoice, error) {
 	if choiceType != "auto" && choiceType != "any" && choiceType != "tool" && choiceType != "none" {
 		return nil, invalidRequest("tool_choice.type %q is unsupported", choiceType)
 	}
-	choice := &ToolChoice{Type: choiceType, Raw: cloneRaw(raw)}
+	choice := &ToolChoice{UnknownFields: unknownFields(object, "type", "name", "disable_parallel_tool_use"), Type: choiceType, Raw: raw}
 	if choiceType == "tool" {
 		if choice.Name, err = requiredNonemptyString(object, "name", "tool_choice.name"); err != nil {
 			return nil, err
@@ -566,7 +584,7 @@ func decodeThinkingConfig(raw json.RawMessage) (*ThinkingConfig, error) {
 	if thinkingType != "enabled" && thinkingType != "disabled" && thinkingType != "adaptive" {
 		return nil, invalidRequest("thinking.type %q is unsupported", thinkingType)
 	}
-	thinking := &ThinkingConfig{Type: thinkingType, Raw: cloneRaw(raw)}
+	thinking := &ThinkingConfig{UnknownFields: unknownFields(object, "type", "budget_tokens", "display"), Type: thinkingType, Raw: raw}
 	if thinkingType == "enabled" {
 		budgetRaw, present := object["budget_tokens"]
 		if !present || json.Unmarshal(budgetRaw, &thinking.BudgetTokens) != nil {
@@ -590,7 +608,7 @@ func decodeOutputConfig(raw json.RawMessage) (*OutputConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	config := &OutputConfig{Raw: cloneRaw(raw)}
+	config := &OutputConfig{UnknownFields: unknownFields(object, "effort", "format"), Raw: raw}
 	if effort, present := object["effort"]; present && !isNull(effort) {
 		if json.Unmarshal(effort, &config.Effort) != nil {
 			return nil, invalidRequest("%s.effort must be a string", path)
@@ -621,7 +639,7 @@ func decodeOutputConfig(raw json.RawMessage) (*OutputConfig, error) {
 		if _, err := decodeObject(schema, formatPath+".schema"); err != nil {
 			return nil, err
 		}
-		config.Format = &JSONOutputFormat{Schema: cloneRaw(schema), Raw: cloneRaw(format)}
+		config.Format = &JSONOutputFormat{UnknownFields: unknownFields(fields, "type", "schema"), Schema: schema, Raw: format}
 	}
 	return config, nil
 }
@@ -631,7 +649,7 @@ func decodeMetadata(raw json.RawMessage) (*Metadata, error) {
 	if err != nil {
 		return nil, err
 	}
-	metadata := &Metadata{Raw: cloneRaw(raw)}
+	metadata := &Metadata{Raw: raw}
 	if userIDRaw, present := object["user_id"]; present {
 		if isNull(userIDRaw) || json.Unmarshal(userIDRaw, &metadata.UserID) != nil {
 			return nil, invalidRequest("metadata.user_id must be a string")
@@ -656,7 +674,7 @@ func optionalCacheControl(object map[string]json.RawMessage, field, path string)
 	if cacheType != "ephemeral" {
 		return nil, invalidRequest("%s.type must be ephemeral", path)
 	}
-	cache := &CacheControl{Type: cacheType, Raw: cloneRaw(raw)}
+	cache := &CacheControl{UnknownFields: unknownFields(cacheObject, "type", "ttl"), Type: cacheType, Raw: raw}
 	if ttlRaw, present := cacheObject["ttl"]; present {
 		if err := json.Unmarshal(ttlRaw, &cache.TTL); err != nil || cache.TTL != "5m" && cache.TTL != "1h" {
 			return nil, invalidRequest("%s.ttl must be 5m or 1h", path)
@@ -745,8 +763,16 @@ func supportedDocumentMediaType(mediaType string) bool {
 	return mediaType == "application/pdf"
 }
 
-func cloneRaw(raw json.RawMessage) json.RawMessage {
-	return append(json.RawMessage(nil), raw...)
+// Count extensions while the object is decoded so translation can report
+// them without parsing large tool results and media payloads again.
+func unknownFields(object map[string]json.RawMessage, known ...string) int {
+	count := 0
+	for field := range object {
+		if !slices.Contains(known, field) {
+			count++
+		}
+	}
+	return count
 }
 
 func isNull(raw json.RawMessage) bool {

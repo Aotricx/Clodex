@@ -193,7 +193,8 @@ func (s *Store) readSnapshot(allowAPIKeyReplacement bool) (*File, []byte, error)
 			return nil, nil, fmt.Errorf("read auth file: %w", err)
 		}
 	}
-	return file.clone(), bytes.Clone(data), nil
+	// Both the bytes and decoded fields belong to this read alone.
+	return &file, data, nil
 }
 
 func (s *Store) validatePath() error {
@@ -419,7 +420,7 @@ func (f *File) UnmarshalJSON(data []byte) error {
 	for _, known := range []string{"auth_mode", "OPENAI_API_KEY", "tokens", "last_refresh"} {
 		delete(fields, known)
 	}
-	decoded.raw = cloneRawMap(fields)
+	decoded.raw = fields
 	*f = decoded
 	return nil
 }
@@ -472,7 +473,7 @@ func (t *Tokens) UnmarshalJSON(data []byte) error {
 		}
 		delete(fields, field.name)
 	}
-	decoded.raw = cloneRawMap(fields)
+	decoded.raw = fields
 	*t = decoded
 	return nil
 }

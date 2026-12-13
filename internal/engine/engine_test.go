@@ -1107,3 +1107,21 @@ func TestLateSuccessCannotCloseCircuitDuringCooldown(t *testing.T) {
 		t.Fatalf("late completion bypassed cooldown: %v", err)
 	}
 }
+
+func TestInterruptedReasoningRetryRedactsLastEvent(t *testing.T) {
+	// The upstream connection drops before the first visible delta.
+	partial := "data: " + `{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","id":"rs_1","encrypted_content":"private-replay"}}` + "\n\n"
+	transport := &diagnosticTransport{scriptedTransport: &scriptedTransport{script: []reply{
+		{status: 200, body: []byte(partial)},
+		{status: 200, body: successText("recovered")},
+	}}}
+	engine := newTestEngine(t, transport)
+	result, err := engine.Run(t.Context(), testRequest(true), StreamHooks{})
+	if err != nil || result.Attempts != 2 || len(transport.diagnostics) != 1 {
+		t.Fatalf("attempts=%d diagnostics=%d err=%v", result.Attempts, len(transport.diagnostics), err)
+	}
+	event := transport.diagnostics[0].event
+	if !bytes.Contains(event, []byte("response.output_item.added")) || bytes.Contains(event, []byte("private-replay")) {
+		t.Fatalf("missing or unredacted retry event: %s", event)
+	}
+}

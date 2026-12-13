@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -248,7 +249,7 @@ func TestMessagesStreamingHeartbeatAfterMessageStopStillRecordsSuccess(t *testin
 	}
 }
 
-func testMessagesService(t *testing.T, transport engine.Transport) *MessagesService {
+func testMessagesService(t testing.TB, transport engine.Transport) *MessagesService {
 	t.Helper()
 	controller, err := retry.NewReal(retry.Config{
 		BaseDelay: time.Millisecond, MaxDelay: 2 * time.Millisecond, RetryAfterLimit: time.Second,
@@ -443,5 +444,27 @@ func TestMessagesFailureRecordsNoTimingSample(t *testing.T) {
 	service.ServeHTTP(response, request)
 	if timing := service.status.Snapshot().Timing; timing.Count != 0 || len(timing.Samples) != 0 {
 		t.Fatalf("timing = %+v, want no samples on failure (retry counters cover failures)", timing)
+	}
+}
+
+// Exercise the full local streaming path, including SSE parsing, reduction,
+// the commit gate, and Anthropic frames, without network or model latency.
+func BenchmarkMessagesStream(b *testing.B) {
+	const body = `{"model":"gpt-6.2-sol","max_tokens":8192,"stream":true,"messages":[{"role":"user","content":"Explain this file."}]}`
+	const delta = "data: " + `{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":" code"}` + "\n\n"
+	for _, size := range []int{256, 4096} {
+		b.Run(strconv.Itoa(size), func(b *testing.B) {
+			stream := append([]byte(strings.Repeat(delta, size)), messageSuccessSSE(strings.Repeat(" code", size))...)
+			service := testMessagesService(b, &messageTransport{body: stream})
+			b.ReportAllocs()
+			for b.Loop() {
+				request := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
+				response := httptest.NewRecorder()
+				service.ServeHTTP(response, request)
+				if response.Code != http.StatusOK || !bytes.HasSuffix(response.Body.Bytes(), []byte("data: {\"type\":\"message_stop\"}\n\n")) {
+					b.Fatalf("incomplete stream (HTTP %d)", response.Code)
+				}
+			}
+		})
 	}
 }
