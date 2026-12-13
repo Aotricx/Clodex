@@ -102,9 +102,11 @@ func (s *Scanner) commitMatch(holdPending bool) (Result, bool) {
 
 func (s *Scanner) couldOverride(matchOffset, matchIndex int) bool {
 	for i, stop := range s.stops {
-		for start := 0; start <= matchOffset; start++ {
+		// Only a proper prefix can still grow into a competing stop.
+		first := max(0, len(s.buffer)-len(stop)+1)
+		for start := first; start <= matchOffset; start++ {
 			remaining := s.buffer[start:]
-			if remaining == stop || !strings.HasPrefix(stop, remaining) {
+			if !strings.HasPrefix(stop, remaining) {
 				continue
 			}
 			if start < matchOffset || i < matchIndex {

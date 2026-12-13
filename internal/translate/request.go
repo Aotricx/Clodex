@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"hash"
 	"slices"
-	"sort"
 	"strings"
 	"unicode"
 
@@ -111,13 +110,9 @@ func TranslateRequest(req *anthropic.MessageRequest, selection model.Selection, 
 	}
 	if req.ToolChoice != nil {
 		t.mapped()
-		t.warnUnknownFields(req.ToolChoice.Raw, WarningUnknownRequestField, "type", "name", "disable_parallel_tool_use")
+		t.warnCount(WarningUnknownRequestField, req.ToolChoice.UnknownFields)
 	}
-	if len(req.Extra) > 0 {
-		for range req.Extra {
-			t.warn(WarningUnknownRequestField)
-		}
-	}
+	t.warnCount(WarningUnknownRequestField, len(req.Extra))
 	t.accountCacheControls(req)
 
 	instructions := t.instructions(req.System)
@@ -179,7 +174,7 @@ func (t *translator) outputConfig(config *anthropic.OutputConfig) *codexwire.Tex
 	if config == nil {
 		return nil
 	}
-	t.warnUnknownFields(config.Raw, WarningUnknownRequestField, "effort", "format")
+	t.warnCount(WarningUnknownRequestField, config.UnknownFields)
 	if config.Effort != "" {
 		t.mapped()
 	}
@@ -187,7 +182,7 @@ func (t *translator) outputConfig(config *anthropic.OutputConfig) *codexwire.Tex
 		return nil
 	}
 	t.mapped()
-	t.warnUnknownFields(config.Format.Raw, WarningUnknownRequestField, "type", "schema")
+	t.warnCount(WarningUnknownRequestField, config.Format.UnknownFields)
 	return &codexwire.TextControls{
 		Format: &codexwire.JSONSchemaFormat{Strict: true, Schema: cloneRaw(config.Format.Schema)},
 	}
@@ -210,18 +205,25 @@ func (t *translator) accountThinking(thinking *anthropic.ThinkingConfig) {
 	if !typeUnsupported && !displayUnsupported {
 		t.mapped()
 	}
-	t.warnUnknownFields(thinking.Raw, WarningUnknownRequestField, "type", "budget_tokens", "display")
+	t.warnCount(WarningUnknownRequestField, thinking.UnknownFields)
 }
 
 func (t *translator) warn(kind string) {
-	t.account.Source++
-	t.account.Warned++
+	t.warnCount(kind, 1)
+}
+
+func (t *translator) warnCount(kind string, count int) {
+	if count == 0 {
+		return
+	}
+	t.account.Source += count
+	t.account.Warned += count
 	if index, exists := t.byKind[kind]; exists {
-		t.warnings[index].Count++
+		t.warnings[index].Count += count
 		return
 	}
 	t.byKind[kind] = len(t.warnings)
-	t.warnings = append(t.warnings, Warning{Kind: kind, Count: 1})
+	t.warnings = append(t.warnings, Warning{Kind: kind, Count: count})
 }
 
 func (t *translator) instructions(blocks []anthropic.ContentBlock) string {
@@ -232,7 +234,7 @@ func (t *translator) instructions(blocks []anthropic.ContentBlock) string {
 			continue
 		}
 		t.mapped()
-		t.warnUnknownBlockFields(block.Raw, "type", "text", "cache_control")
+		t.warnUnknownBlockFields(block)
 		parts = append(parts, block.Text.Text)
 	}
 	return strings.Join(parts, "\n\n")
@@ -246,7 +248,10 @@ func (t *translator) tools(source []anthropic.Tool) []codexwire.Tool {
 	for _, tool := range source {
 		if !tool.Unknown {
 			t.mapped()
-			t.warnUnknownToolFields(tool.Raw, "type", "name", "description", "input_schema", "strict", "cache_control")
+			t.warnCount(WarningUnknownToolField, tool.UnknownFields)
+			if tool.CacheControl != nil {
+				t.warnCount(WarningUnknownToolField, tool.CacheControl.UnknownFields)
+			}
 			out = append(out, codexwire.FunctionTool{
 				Name:        tool.Name,
 				Description: tool.Description,
@@ -299,10 +304,9 @@ func (t *translator) webSearchTool(tool anthropic.Tool) codexwire.Tool {
 			result.SearchContentTypes = types
 		}
 	}
-	known := stringSet("type", "name", "external_web_access", "allowed_domains", "search_content_types")
-	keys := sortedKeys(object)
-	for _, key := range keys {
-		if _, ok := known[key]; !ok {
+	known := []string{"type", "name", "external_web_access", "allowed_domains", "search_content_types"}
+	for key := range object {
+		if !slices.Contains(known, key) {
 			t.warn(WarningWebSearchUnmappableField)
 		}
 	}
@@ -455,7 +459,7 @@ func namedWebSearch(tools []anthropic.Tool, name string) bool {
 func (t *translator) input(messages []anthropic.Message) []codexwire.InputItem {
 	out := make([]codexwire.InputItem, 0, len(messages))
 	for _, message := range messages {
-		t.warnUnknownFields(message.Raw, WarningUnknownRequestField, "role", "content")
+		t.warnCount(WarningUnknownRequestField, message.UnknownFields)
 		switch message.Role {
 		case "user":
 			t.userMessage(&out, message.Content)
@@ -480,7 +484,7 @@ func (t *translator) systemMessage(out *[]codexwire.InputItem, blocks []anthropi
 			continue
 		}
 		t.mapped()
-		t.warnUnknownBlockFields(block.Raw, "type", "text", "cache_control")
+		t.warnUnknownBlockFields(block)
 		parts = append(parts, codexwire.InputText{Text: block.Text.Text})
 	}
 	if len(parts) > 0 {
@@ -501,23 +505,23 @@ func (t *translator) userMessage(out *[]codexwire.InputItem, blocks []anthropic.
 		switch {
 		case block.Text != nil:
 			t.mapped()
-			t.warnUnknownBlockFields(block.Raw, "type", "text", "cache_control")
+			t.warnUnknownBlockFields(block)
 			parts = append(parts, codexwire.InputText{Text: block.Text.Text})
 		case block.Image != nil:
 			t.mapped()
-			t.warnImageUnknownFields(block)
+			t.warnUnknownBlockFields(block)
 			parts = append(parts, t.image(block.Image))
 		case block.Audio != nil:
 			parts = append(parts, t.audio(block))
 		case block.Document != nil:
 			t.mapped()
-			t.warnUnknownBlockFields(block.Raw, "type", "source", "title", "cache_control")
+			t.warnUnknownBlockFields(block)
 			parts = append(parts, t.document(block.Document))
 		case block.SearchResult != nil:
 			parts = append(parts, t.searchResult(block))
 		case block.ToolResult != nil:
 			t.mapped()
-			t.warnUnknownBlockFields(block.Raw, "type", "tool_use_id", "content", "is_error", "cache_control")
+			t.warnUnknownBlockFields(block)
 			flush()
 			*out = append(*out, codexwire.FunctionCallOutput{
 				CallID: block.ToolResult.ToolUseID,
@@ -543,11 +547,11 @@ func (t *translator) assistantMessage(out *[]codexwire.InputItem, blocks []anthr
 		switch {
 		case block.Text != nil:
 			t.mapped()
-			t.warnUnknownBlockFields(block.Raw, "type", "text", "cache_control")
+			t.warnUnknownBlockFields(block)
 			parts = append(parts, codexwire.OutputText{Text: block.Text.Text})
 		case block.ToolUse != nil:
 			t.mapped()
-			t.warnUnknownBlockFields(block.Raw, "type", "id", "name", "input", "cache_control")
+			t.warnUnknownBlockFields(block)
 			flush()
 			*out = append(*out, codexwire.FunctionCall{
 				Name:      block.ToolUse.Name,
@@ -556,7 +560,7 @@ func (t *translator) assistantMessage(out *[]codexwire.InputItem, blocks []anthr
 			})
 		case block.Thinking != nil:
 			t.mapped()
-			t.warnUnknownBlockFields(block.Raw, "type", "thinking", "signature")
+			t.warnUnknownBlockFields(block)
 			flush()
 			reasoning := codexwire.ReasoningItem{}
 			if block.Thinking.Thinking != "" {
@@ -570,7 +574,7 @@ func (t *translator) assistantMessage(out *[]codexwire.InputItem, blocks []anthr
 			*out = append(*out, reasoning)
 		case block.RedactedThinking != nil:
 			t.mapped()
-			t.warnUnknownBlockFields(block.Raw, "type", "data")
+			t.warnUnknownBlockFields(block)
 			flush()
 			reasoning := codexwire.ReasoningItem{}
 			if replay, ok := DecodeReasoningSignature(block.RedactedThinking.Data); ok {
@@ -582,7 +586,7 @@ func (t *translator) assistantMessage(out *[]codexwire.InputItem, blocks []anthr
 		default:
 			if call, ok := t.webSearchCall(block); ok {
 				t.mapped()
-				t.warnUnknownBlockFields(block.Raw, "type", "id", "name", "input")
+				t.warnUnknownBlockFields(block)
 				flush()
 				*out = append(*out, call)
 				continue
@@ -602,17 +606,17 @@ func (t *translator) toolResult(result *anthropic.ToolResultBlock) codexwire.Fun
 		switch {
 		case block.Text != nil:
 			t.mapped()
-			t.warnUnknownBlockFields(block.Raw, "type", "text", "cache_control")
+			t.warnUnknownBlockFields(block)
 			items = append(items, codexwire.InputText{Text: block.Text.Text})
 		case block.Image != nil:
 			t.mapped()
-			t.warnImageUnknownFields(block)
+			t.warnUnknownBlockFields(block)
 			items = append(items, t.image(block.Image))
 		case block.Audio != nil:
 			items = append(items, t.audio(block))
 		case block.Document != nil:
 			t.mapped()
-			t.warnUnknownBlockFields(block.Raw, "type", "source", "title", "cache_control")
+			t.warnUnknownBlockFields(block)
 			items = append(items, t.document(block.Document))
 		case block.SearchResult != nil:
 			items = append(items, t.searchResult(block))
@@ -634,7 +638,7 @@ func (t *translator) toolResult(result *anthropic.ToolResultBlock) codexwire.Fun
 func (t *translator) audio(block anthropic.ContentBlock) codexwire.InputAudio {
 	t.mapped()
 	t.hasAudio = true
-	t.warnUnknownBlockFields(block.Raw, "type", "source", "cache_control")
+	t.warnUnknownBlockFields(block)
 	source := block.Audio.Source
 	return codexwire.InputAudio{AudioURL: "data:" + source.MediaType + ";base64," + source.Data}
 }
@@ -651,7 +655,7 @@ func (t *translator) searchResult(block anthropic.ContentBlock) codexwire.InputT
 	t.mapped()
 	// Citation generation has no equivalent on Codex input text. The usual
 	// unknown-field warning accounts for a requested citation configuration.
-	t.warnUnknownBlockFields(block.Raw, "type", "source", "title", "content", "cache_control")
+	t.warnUnknownBlockFields(block)
 	result := block.SearchResult
 	text := t.instructions(result.Content)
 	return codexwire.InputText{Text: "Title: " + result.Title + "\nSource: " + result.Source + "\n\n" + text}
@@ -707,53 +711,20 @@ func stripImageDetails(items []codexwire.InputItem) {
 	}
 }
 
-func (t *translator) warnUnknownBlockFields(raw json.RawMessage, known ...string) {
-	t.warnUnknownFields(raw, WarningUnknownContentField, known...)
-}
-
-func (t *translator) warnUnknownToolFields(raw json.RawMessage, known ...string) {
-	t.warnUnknownFields(raw, WarningUnknownToolField, known...)
-}
-
-func (t *translator) warnUnknownFields(raw json.RawMessage, kind string, known ...string) {
-	var object map[string]json.RawMessage
-	if json.Unmarshal(raw, &object) != nil {
-		return
+func (t *translator) warnUnknownBlockFields(block anthropic.ContentBlock) {
+	t.warnCount(WarningUnknownContentField, block.UnknownFields)
+	if cache := blockCacheControl(block); cache != nil {
+		t.warnCount(WarningUnknownContentField, cache.UnknownFields)
 	}
-	knownSet := stringSet(known...)
-	for key, value := range object {
-		if _, ok := knownSet[key]; !ok {
-			t.warn(kind)
-			continue
-		}
-		if key == "cache_control" {
-			t.warnUnknownFields(value, kind, "type", "ttl")
-		}
-	}
-}
-
-func (t *translator) warnImageUnknownFields(block anthropic.ContentBlock) {
-	t.warnUnknownBlockFields(block.Raw, "type", "source", "cache_control")
-	var object map[string]json.RawMessage
-	if json.Unmarshal(block.Raw, &object) != nil {
-		return
-	}
-	var source map[string]json.RawMessage
-	if json.Unmarshal(object["source"], &source) != nil {
-		return
-	}
-	known := stringSet("type", "media_type", "data", "url")
-	for key := range source {
-		if _, ok := known[key]; !ok {
-			t.warn(WarningUnknownImageSourceField)
-		}
+	if block.Image != nil {
+		t.warnCount(WarningUnknownImageSourceField, block.Image.Source.UnknownFields)
 	}
 }
 
 func (t *translator) accountCacheControls(req *anthropic.MessageRequest) {
 	if req.CacheControl != nil {
 		t.mapped()
-		t.warnUnknownFields(req.CacheControl.Raw, WarningUnknownRequestField, "type", "ttl")
+		t.warnCount(WarningUnknownRequestField, req.CacheControl.UnknownFields)
 	}
 	for _, block := range req.System {
 		if blockCacheControl(block) != nil {
@@ -876,20 +847,3 @@ func cloneRaw(raw json.RawMessage) json.RawMessage {
 }
 
 func stringPtr(value string) *string { return &value }
-
-func stringSet(values ...string) map[string]struct{} {
-	set := make(map[string]struct{}, len(values))
-	for _, value := range values {
-		set[value] = struct{}{}
-	}
-	return set
-}
-
-func sortedKeys[V any](values map[string]V) []string {
-	keys := make([]string, 0, len(values))
-	for key := range values {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
-}

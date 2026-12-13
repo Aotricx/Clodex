@@ -53,13 +53,13 @@ func MarshalBuffered(messageID, model string, result reducer.Result) ([]byte, er
 	if messageID == "" || model == "" {
 		return nil, fmt.Errorf("marshal Anthropic response: message ID and model are required")
 	}
-	content := make([]json.RawMessage, 0, len(result.Content))
+	content := make([]any, 0, len(result.Content))
 	for index, block := range result.Content {
-		raw, err := marshalBlock(block)
+		value, err := bufferedBlock(block)
 		if err != nil {
 			return nil, fmt.Errorf("marshal Anthropic content block %d: %w", index, err)
 		}
-		content = append(content, raw)
+		content = append(content, value)
 	}
 	var sequence *string
 	if result.StopSequence != "" {
@@ -71,7 +71,7 @@ func MarshalBuffered(messageID, model string, result reducer.Result) ([]byte, er
 		Type         string             `json:"type"`
 		Role         string             `json:"role"`
 		Model        string             `json:"model"`
-		Content      []json.RawMessage  `json:"content"`
+		Content      []any              `json:"content"`
 		StopReason   reducer.StopReason `json:"stop_reason"`
 		StopSequence *string            `json:"stop_sequence"`
 		Usage        bufferedUsage      `json:"usage"`
@@ -83,7 +83,7 @@ func MarshalBuffered(messageID, model string, result reducer.Result) ([]byte, er
 	return json.Marshal(payload)
 }
 
-func marshalBlock(block reducer.ContentBlock) (json.RawMessage, error) {
+func bufferedBlock(block reducer.ContentBlock) (any, error) {
 	var value any
 	switch block.Type {
 	case reducer.BlockThinking:
@@ -114,7 +114,7 @@ func marshalBlock(block reducer.ContentBlock) (json.RawMessage, error) {
 	default:
 		return nil, fmt.Errorf("unsupported block type %q", block.Type)
 	}
-	return json.Marshal(value)
+	return value, nil
 }
 
 func mapUsage(usage reducer.Usage) bufferedUsage {

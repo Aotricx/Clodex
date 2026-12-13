@@ -100,7 +100,7 @@ func (c *Client) Stream(ctx context.Context, session Session, request codexwire.
 	if strings.TrimSpace(session.SessionID) == "" || strings.TrimSpace(session.ThreadID) == "" {
 		return nil, errors.New("call Codex: session and thread IDs are required")
 	}
-	body, err := json.Marshal(request)
+	body, err := request.MarshalJSON()
 	if err != nil {
 		return nil, fmt.Errorf("encode Codex request: %w", err)
 	}
@@ -203,7 +203,7 @@ func (c *Client) DumpRetry(ctx context.Context, session Session, request codexwi
 		c.reportDumpError(err)
 		return
 	}
-	body, err := json.Marshal(request)
+	body, err := request.MarshalJSON()
 	if err != nil {
 		c.reportDumpError(fmt.Errorf("encode semantic retry request dump: %w", err))
 		return
@@ -515,7 +515,11 @@ func (b *capturingBody) Close() error {
 func (b *capturingBody) complete() {
 	b.once.Do(func() {
 		b.mu.Lock()
-		captured := bytes.Clone(b.buffer.Bytes())
+		// Transfer the captured bytes once. A concurrent Read after Close
+		// can no longer append to the buffer being redacted.
+		captured := b.buffer.Bytes()
+		b.buffer = bytes.Buffer{}
+		b.limit = 0
 		truncated := b.truncated
 		b.mu.Unlock()
 		if b.finish != nil {

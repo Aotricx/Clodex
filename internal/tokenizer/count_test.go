@@ -214,6 +214,19 @@ func TestCountRequestCacheMarkersDoNotAddTokens(t *testing.T) {
 	if got != want || got != 23 {
 		t.Fatalf("cache-key counts = %d/%d, want both 23", got, want)
 	}
+
+	// A follow-up reuses the session key and history, with new text.
+	request.PromptCacheKey = "cache-control-fingerprint"
+	request.Input = append(request.Input, codexwire.Message{Role: "assistant",
+		Content: []codexwire.ContentItem{codexwire.OutputText{Text: "Here is the result."}}})
+	warm, err := counter.CountRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cold, err := newTestCounter(t).CountRequest(request)
+	if err != nil || warm != cold || warm <= got {
+		t.Fatalf("follow-up counts = %d warm, %d cold, err=%v", warm, cold, err)
+	}
 }
 
 func TestCountRequestDeterministicConcurrent(t *testing.T) {
@@ -322,5 +335,27 @@ func capturedRequest() codexwire.Request {
 			Parameters:  json.RawMessage(`{"type":"object","properties":{"q":{"type":"string"}},"required":["q"]}`),
 		}},
 		PromptCacheKey: "thread-1",
+	}
+}
+
+// Each follow-up keeps the same read results but has a new final question.
+func BenchmarkCountFollowUp(b *testing.B) {
+	counter := newTestCounter(b)
+	request := capturedRequest()
+	for i := 0; i < 8; i++ {
+		request.Input = append(request.Input, codexwire.FunctionCallOutput{
+			CallID: fmt.Sprintf("call_%d", i+2),
+			Output: codexwire.FunctionOutputText(strings.Repeat("if err != nil { return err }\n", 128)),
+		})
+	}
+	request.Input = append(request.Input, nil)
+	b.ReportAllocs()
+	turn := 0
+	for b.Loop() {
+		turn++
+		request.Input[len(request.Input)-1] = codexwire.Message{Role: "user", Content: []codexwire.ContentItem{codexwire.InputText{Text: fmt.Sprintf("Explain line %d", turn)}}}
+		if _, err := counter.CountRequest(request); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

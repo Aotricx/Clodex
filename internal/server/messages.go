@@ -148,10 +148,10 @@ func (service *MessagesService) ServeHTTP(writer http.ResponseWriter, request *h
 		FloorEffort: effortFloor(prepared.Selection.Model),
 	}
 	if decoded.Stream {
-		service.stream(writer, request, decoded, messageID, turn, prepared.Translation.StopSequences, received)
+		service.stream(writer, request, decoded.Model, messageID, turn, prepared.Translation.StopSequences, received)
 		return
 	}
-	service.buffered(writer, request.Context(), decoded, messageID, turn, prepared.Translation.StopSequences, received)
+	service.buffered(writer, request.Context(), decoded.Model, messageID, turn, prepared.Translation.StopSequences, received)
 }
 
 func (service *MessagesService) syncRetryStatus() {
@@ -165,19 +165,22 @@ func (service *MessagesService) syncRetryStatus() {
 	})
 }
 
-func (service *MessagesService) buffered(writer http.ResponseWriter, ctx context.Context, request *anthropic.MessageRequest, messageID string, turn engine.Request, stops []string, received time.Time) {
+func (service *MessagesService) buffered(writer http.ResponseWriter, ctx context.Context, modelID, messageID string, turn engine.Request, stops []string, received time.Time) {
 	result, err := service.engine.Run(ctx, turn, engine.StreamHooks{})
 	if err != nil {
 		service.writeEngineError(writer, err)
 		return
 	}
 	service.recordReducerWarnings(result.Response.Warnings)
-	truncated, _, err := anthropicstream.ApplyStops(result.Response, stops)
-	if err != nil {
-		writeError(writer, http.StatusInternalServerError, "api_error", redact.Text(err.Error()))
-		return
+	truncated := result.Response
+	if len(stops) != 0 {
+		truncated, _, err = anthropicstream.ApplyStops(result.Response, stops)
+		if err != nil {
+			writeError(writer, http.StatusInternalServerError, "api_error", redact.Text(err.Error()))
+			return
+		}
 	}
-	body, err := anthropicstream.MarshalBuffered(messageID, request.Model, truncated)
+	body, err := anthropicstream.MarshalBuffered(messageID, modelID, truncated)
 	if err != nil {
 		writeError(writer, http.StatusBadGateway, "api_error", redact.Text(err.Error()))
 		return
@@ -198,7 +201,7 @@ type streamSignal struct {
 	finished bool
 }
 
-func (service *MessagesService) stream(writer http.ResponseWriter, request *http.Request, decoded *anthropic.MessageRequest, messageID string, turn engine.Request, stops []string, received time.Time) {
+func (service *MessagesService) stream(writer http.ResponseWriter, request *http.Request, modelID, messageID string, turn engine.Request, stops []string, received time.Time) {
 	ctx, cancel := context.WithCancel(request.Context())
 	defer cancel()
 	signals := make(chan streamSignal)
@@ -224,7 +227,7 @@ func (service *MessagesService) stream(writer http.ResponseWriter, request *http
 	}()
 
 	encoder, err := anthropicstream.New(writer, anthropicstream.Options{
-		MessageID: messageID, Model: decoded.Model, StopSequences: stops,
+		MessageID: messageID, Model: modelID, StopSequences: stops,
 		Flush: func() error {
 			if flusher, ok := writer.(http.Flusher); ok {
 				flusher.Flush()

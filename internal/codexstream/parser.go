@@ -74,7 +74,7 @@ type Parser struct {
 	frameBytes  int
 	frameActive bool
 	eventName   string
-	data        [][]byte
+	data        []byte
 }
 
 // New constructs a parser. A non-positive limit uses DefaultMaxEventBytes.
@@ -153,7 +153,13 @@ func (p *Parser) readLine() ([]byte, error) {
 		if p.frameBytes > p.max {
 			return nil, fmt.Errorf("%w: maximum %d bytes", ErrEventTooLarge, p.max)
 		}
-		line = append(line, part...)
+		// The caller consumes each line before the next read. Only lines
+		// spanning multiple reader buffers need an intermediate copy.
+		if line == nil && err != bufio.ErrBufferFull {
+			line = part
+		} else {
+			line = append(line, part...)
+		}
 		if err == nil {
 			line = line[:len(line)-1]
 			if len(line) > 0 && line[len(line)-1] == '\r' {
@@ -180,7 +186,7 @@ func (p *Parser) finish(err error) error {
 		p.ended = err
 		return err
 	}
-	if p.terminal && len(p.data) == 0 {
+	if p.terminal && p.data == nil {
 		p.ended = io.EOF
 		return p.ended
 	}
@@ -206,7 +212,12 @@ func (p *Parser) applyLine(line []byte) {
 	case "event":
 		p.eventName = string(value)
 	case "data":
-		p.data = append(p.data, bytes.Clone(value))
+		if p.data == nil {
+			p.data = append([]byte{}, value...)
+		} else {
+			p.data = append(p.data, '\n')
+			p.data = append(p.data, value...)
+		}
 	case "id":
 		if !bytes.ContainsRune(value, '\x00') {
 			p.lastID = string(value)
@@ -219,10 +230,10 @@ func (p *Parser) applyLine(line []byte) {
 }
 
 func (p *Parser) dispatchCompleteAtEOF() (Event, bool, error) {
-	if len(p.data) == 0 {
+	if p.data == nil {
 		return Event{}, false, nil
 	}
-	raw := bytes.Join(p.data, []byte{'\n'})
+	raw := p.data
 	if !json.Valid(raw) {
 		return Event{}, false, nil
 	}
@@ -235,13 +246,10 @@ func (p *Parser) dispatchCompleteAtEOF() (Event, bool, error) {
 
 func (p *Parser) dispatch() (Event, bool, error) {
 	defer p.resetFrame()
-	if len(p.data) == 0 {
+	if p.data == nil {
 		return Event{}, false, nil
 	}
-	raw := bytes.Join(p.data, []byte{'\n'})
-	if !json.Valid(raw) {
-		return Event{}, false, fmt.Errorf("%w: invalid JSON payload", ErrMalformedEvent)
-	}
+	raw := p.data
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return Event{}, false, fmt.Errorf("%w: JSON payload must be an object", ErrMalformedEvent)
@@ -250,7 +258,7 @@ func (p *Parser) dispatch() (Event, bool, error) {
 		Type string `json:"type"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil {
-		return Event{}, false, fmt.Errorf("%w: JSON payload must be an object", ErrMalformedEvent)
+		return Event{}, false, fmt.Errorf("%w: invalid JSON payload", ErrMalformedEvent)
 	}
 	eventType := envelope.Type
 	if eventType == "" {
@@ -262,7 +270,7 @@ func (p *Parser) dispatch() (Event, bool, error) {
 	return Event{
 		Type:  eventType,
 		Event: p.eventName,
-		Raw:   bytes.Clone(raw),
+		Raw:   raw,
 		ID:    p.lastID,
 		Retry: p.retry,
 	}, true, nil
@@ -272,7 +280,7 @@ func (p *Parser) resetFrame() {
 	p.frameBytes = 0
 	p.frameActive = false
 	p.eventName = ""
-	p.data = p.data[:0]
+	p.data = nil // ownership passes to Event.Raw
 }
 
 func splitField(line []byte) (string, []byte) {

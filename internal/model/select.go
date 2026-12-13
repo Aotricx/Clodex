@@ -105,6 +105,9 @@ func CanonicalIDFromClaudeCarrier(carrierID string) (string, bool) {
 }
 
 func stripContextWindowMarkers(id string) string {
+	if !strings.Contains(id, "[") {
+		return id
+	}
 	return contextWindowMarker.ReplaceAllString(id, "")
 }
 

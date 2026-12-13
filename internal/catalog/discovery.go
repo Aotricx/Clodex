@@ -3,6 +3,7 @@ package catalog
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -243,11 +244,7 @@ func parseLiveCatalog(data []byte, fetchedAt time.Time, etag string) (Catalog, e
 		Backend:       BackendURL,
 		Models:        remote.Models,
 	}
-	stamped, err := json.Marshal(wire)
-	if err != nil {
-		return Catalog{}, fmt.Errorf("discover Codex models: stamp response: %w", err)
-	}
-	catalog, err := Parse(stamped, SourceLive)
+	catalog, err := parseEnvelope(wire, SourceLive)
 	if err != nil {
 		return Catalog{}, fmt.Errorf("discover Codex models: validate response: %w", err)
 	}
@@ -281,6 +278,10 @@ type Manager struct {
 
 	mu     sync.Mutex
 	flight *discoveryFlight
+	// One immutable parse of the disk cache. Resolve still checks the file
+	// contents, current credentials and freshness on every request.
+	cacheDigest [sha256.Size]byte
+	parsed      *Catalog
 }
 
 // Resolve returns the best valid catalog available without erasing failures
@@ -400,16 +401,34 @@ func (m *Manager) loadMatchingCache(scope string) (*Catalog, error) {
 	if scope == "" {
 		return nil, nil
 	}
-	catalog, err := LoadFile(m.CachePath, SourceCache)
+	data, err := os.ReadFile(m.CachePath)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("resolve Codex catalog: load cache: %w", err)
 	}
+	digest := sha256.Sum256(data)
+	m.mu.Lock()
+	cached := m.parsed
+	same := cached != nil && m.cacheDigest == digest
+	m.mu.Unlock()
+	if same {
+		if cached.CacheScope != scope {
+			return nil, nil
+		}
+		return cached, nil
+	}
+	catalog, err := Parse(data, SourceCache)
+	if err != nil {
+		return nil, fmt.Errorf("resolve Codex catalog: load cache: %w", err)
+	}
 	if catalog.CacheScope != scope || catalog.Backend != BackendURL {
 		return nil, nil
 	}
+	m.mu.Lock()
+	m.cacheDigest, m.parsed = digest, &catalog
+	m.mu.Unlock()
 	// Version-mismatched catalogs are only eligible as stale fallbacks after
 	// live discovery fails. The account and backend must always match.
 	return &catalog, nil

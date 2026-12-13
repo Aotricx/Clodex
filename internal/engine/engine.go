@@ -91,7 +91,6 @@ type Timing struct {
 
 type Result struct {
 	Response         reducer.Result
-	Events           []reducer.Event
 	Headers          http.Header
 	Attempts         int
 	EffortFloorCount int
@@ -300,7 +299,7 @@ func (engine *Engine) Run(ctx context.Context, request Request, hooks StreamHook
 				settled = true
 				return Result{}, emptyCompletionError()
 			}
-			engine.dump(ctx, request.Session, current, DumpTrigger{Reason: RetryEmptyCompletion, Attempt: attempts, Event: attempt.retryEvent})
+			engine.dump(ctx, request.Session, current, DumpTrigger{Reason: RetryEmptyCompletion, Attempt: attempts, Event: sanitizeEvent(attempt.lastRaw)})
 			if retryErr := engine.prepareRetry(ctx, probe, emptyRetriesUsed+1, "", false); retryErr != nil {
 				return Result{}, settlePrepareRetry(retryErr, true)
 			}
@@ -309,7 +308,7 @@ func (engine *Engine) Run(ctx context.Context, request Request, hooks StreamHook
 		}
 		var apiError *Error
 		if errors.As(err, &apiError) && apiError.Failure.Retryable && transientRetriesUsed < maxTransientRetries {
-			engine.dump(ctx, request.Session, current, DumpTrigger{Reason: RetryStream, Attempt: attempts, Event: attempt.retryEvent})
+			engine.dump(ctx, request.Session, current, DumpTrigger{Reason: RetryStream, Attempt: attempts, Event: sanitizeEvent(attempt.lastRaw)})
 			if retryErr := engine.prepareRetry(ctx, probe, transientRetriesUsed+1, apiError.Failure.RetryAfter, true); retryErr != nil {
 				return Result{}, settlePrepareRetry(retryErr, false)
 			}
@@ -336,9 +335,9 @@ func retryLimit(configured *int, fallback int, name string) (int, error) {
 }
 
 type attemptResult struct {
-	result     Result
-	committed  bool
-	retryEvent json.RawMessage
+	result    Result
+	committed bool
+	lastRaw   json.RawMessage
 }
 
 func (engine *Engine) consume(ctx context.Context, request Request, response *http.Response, hooks StreamHooks, transportWait time.Duration) (attemptResult, error) {
@@ -359,11 +358,10 @@ func (engine *Engine) consume(ctx context.Context, request Request, response *ht
 
 	parser := codexstream.New(ctx, response.Body, codexstream.Options{})
 	reduce := reducer.New()
-	var allEvents []reducer.Event
 	var pending []reducer.Event
 	committed := false
 	var final *reducer.Result
-	var retryEvent json.RawMessage
+	var lastRaw json.RawMessage
 
 	commit := func(force bool) error {
 		if !streaming || committed || !force {
@@ -400,17 +398,18 @@ func (engine *Engine) consume(ctx context.Context, request Request, response *ht
 				if !commitAt.IsZero() {
 					timing.Commit = commitAt.Sub(headersAt)
 				}
-				return attemptResult{result: Result{Response: *final, Events: allEvents, Headers: headers, Timing: timing}, committed: committed}, nil
+				return attemptResult{result: Result{Response: *final, Headers: headers, Timing: timing}, committed: committed}, nil
 			}
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return attemptResult{committed: committed}, ctxErr
 			}
-			return attemptResult{committed: committed, retryEvent: retryEvent}, networkError(err)
+			return attemptResult{committed: committed, lastRaw: lastRaw}, networkError(err)
 		}
 		if firstEventAt.IsZero() {
 			firstEventAt = engine.now()
 		}
-		retryEvent = sanitizeEvent(upstreamEvent.Raw)
+		// Parser events own their bytes. Only redact when a retry needs a dump.
+		lastRaw = upstreamEvent.Raw
 		if upstreamEvent.Type == "codex.rate_limits" {
 			snapshot, parseErr := ratelimit.ParseEvent(upstreamEvent.Raw, engine.now())
 			if parseErr != nil {
@@ -424,7 +423,6 @@ func (engine *Engine) consume(ctx context.Context, request Request, response *ht
 		}
 
 		produced, pushErr := reduce.Push(upstreamEvent)
-		allEvents = append(allEvents, produced...)
 		if streaming {
 			if committed {
 				if hooks.Emit != nil {
@@ -446,12 +444,12 @@ func (engine *Engine) consume(ctx context.Context, request Request, response *ht
 		if pushErr != nil {
 			if errors.Is(pushErr, reducer.ErrUpstreamFailed) {
 				mapped := failureFromStream(upstreamEvent.Raw)
-				return attemptResult{committed: committed, retryEvent: retryEvent}, &Error{Failure: mapped}
+				return attemptResult{committed: committed, lastRaw: lastRaw}, &Error{Failure: mapped}
 			}
 			if errors.Is(pushErr, reducer.ErrEmptyCompletion) {
-				return attemptResult{committed: committed, retryEvent: retryEvent}, reducer.ErrEmptyCompletion
+				return attemptResult{committed: committed, lastRaw: lastRaw}, reducer.ErrEmptyCompletion
 			}
-			return attemptResult{committed: committed, retryEvent: retryEvent}, apiError(http.StatusBadGateway, "api_error", pushErr.Error(), "", false)
+			return attemptResult{committed: committed, lastRaw: lastRaw}, apiError(http.StatusBadGateway, "api_error", pushErr.Error(), "", false)
 		}
 		for _, event := range produced {
 			if event.Kind != reducer.KindTerminal {
@@ -459,7 +457,7 @@ func (engine *Engine) consume(ctx context.Context, request Request, response *ht
 			}
 			result, resultErr := reduce.Result()
 			if resultErr != nil {
-				return attemptResult{committed: committed, retryEvent: retryEvent}, resultErr
+				return attemptResult{committed: committed, lastRaw: lastRaw}, resultErr
 			}
 			final = &result
 			if err := commit(true); err != nil {

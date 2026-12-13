@@ -163,6 +163,10 @@ func Parse(data []byte, source Source) (Catalog, error) {
 		return Catalog{}, fmt.Errorf("parse catalog JSON: trailing data: %w", err)
 	}
 
+	return parseEnvelope(wire, source)
+}
+
+func parseEnvelope(wire envelope, source Source) (Catalog, error) {
 	catalog := Catalog{
 		Models:        make([]Model, 0, len(wire.Models)),
 		FetchedAt:     wire.FetchedAt,
@@ -177,7 +181,7 @@ func Parse(data []byte, source Source) (Catalog, error) {
 		if err := json.Unmarshal(raw, &model); err != nil {
 			return Catalog{}, fmt.Errorf("parse model %d: %w", i, err)
 		}
-		model.Raw = append(json.RawMessage(nil), raw...)
+		model.Raw = raw
 		catalog.Models = append(catalog.Models, model)
 	}
 	if err := catalog.Validate(); err != nil {

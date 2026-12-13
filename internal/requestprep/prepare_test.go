@@ -2,6 +2,7 @@ package requestprep
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -199,6 +200,33 @@ func TestAudioInputAndToolResult(t *testing.T) {
 		req.Model = "gpt-6.2-sol"
 		if _, err := Prepare(cat, req, "gpt-6.2-sol", ""); err == nil || !strings.Contains(err.Error(), "does not support audio") {
 			t.Fatalf("audio on text/image model: %v", err)
+		}
+	}
+}
+
+// Replay a coding conversation with several large tool results.
+func BenchmarkToolHistory(b *testing.B) {
+	cat, err := catalog.LoadFallback()
+	if err != nil {
+		b.Fatal(err)
+	}
+	var body strings.Builder
+	body.WriteString(`{"model":"gpt-6.2-sol","max_tokens":8192,"messages":[{"role":"user","content":"Review the files."}`)
+	output := strings.Repeat("if err != nil { return err }\n", 512)
+	for i := 0; i < 12; i++ {
+		fmt.Fprintf(&body, `,{"role":"assistant","content":[{"type":"tool_use","id":"call_%d","name":"Read","input":{"file_path":"file%d.go"}}]},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_%d","content":%q}]}`, i, i, i, output)
+	}
+	body.WriteString(`]}`)
+	b.SetBytes(int64(body.Len()))
+	b.ReportAllocs()
+	for b.Loop() {
+		req, err := anthropic.DecodeRequest(strings.NewReader(body.String()))
+		if err != nil {
+			b.Fatal(err)
+		}
+		if _, err := Prepare(cat, req, "gpt-6.2-sol", "session"); err != nil {
+			b.Fatal(err)
 		}
 	}
 }
