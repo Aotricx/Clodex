@@ -398,7 +398,12 @@ func mergeLoopbackNoProxy(existing string) string {
 }
 
 func isClaudeEnvironmentKey(key string) bool {
-	for _, target := range append(claudeEnvironmentKeys, removedClaudeEnvironmentKeys...) {
+	for _, target := range claudeEnvironmentKeys {
+		if strings.EqualFold(key, target) {
+			return true
+		}
+	}
+	for _, target := range removedClaudeEnvironmentKeys {
 		if strings.EqualFold(key, target) {
 			return true
 		}

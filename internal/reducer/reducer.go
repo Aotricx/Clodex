@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
-	"sort"
 	"strings"
 
 	"github.com/Aotricx/Clodex/internal/codexstream"
@@ -25,6 +24,7 @@ type outputContentKey struct {
 
 type blockState struct {
 	block          ContentBlock
+	text           strings.Builder // text or thinking, finalized on close
 	index          int
 	output         int // source output index for text blocks
 	itemID         string
@@ -215,23 +215,22 @@ func (r *Reducer) outputItem(upstream codexstream.Event, done bool) ([]Event, er
 		if !done || state.closed {
 			return events, nil
 		}
-		rebuilt := joinSummaryParts(item.Summary)
-		if state.block.Thinking == "" {
+		if state.text.Len() == 0 {
 			for _, summary := range item.Summary {
 				if summary.Text == "" {
 					continue
 				}
-				if state.block.Thinking != "" {
+				if state.text.Len() != 0 {
 					const separator = "\n\n"
-					state.block.Thinking += separator
+					state.text.WriteString(separator)
 					events = append(events, contentDelta(state, DeltaThinking, separator))
 				}
-				state.block.Thinking += summary.Text
+				state.text.WriteString(summary.Text)
 				r.semantic = true
 				events = append(events, contentDelta(state, DeltaThinking, summary.Text))
 			}
-		} else if rest := completionSuffix(state.block.Thinking, rebuilt); rest != "" {
-			state.block.Thinking = rebuilt
+		} else if rest := completionSuffix(state.text.String(), joinSummaryParts(item.Summary)); rest != "" {
+			state.text.WriteString(rest)
 			r.semantic = true
 			events = append(events, contentDelta(state, DeltaThinking, rest))
 		}
@@ -397,14 +396,14 @@ func (r *Reducer) reasoningText(upstream codexstream.Event, done bool) ([]Event,
 		return events, nil
 	}
 	if !cursor.set || cursor.index != index || cursor.summary != summary {
-		*cursor = reasoningCursor{index: index, summary: summary, offset: len(state.block.Thinking), set: true}
+		*cursor = reasoningCursor{index: index, summary: summary, offset: state.text.Len(), set: true}
 	}
 	text := decoded.Delta
 	if done {
-		text = completionSuffix(state.block.Thinking[cursor.offset:], decoded.Text)
+		text = completionSuffix(state.text.String()[cursor.offset:], decoded.Text)
 	}
 	if text != "" {
-		state.block.Thinking += text
+		state.text.WriteString(text)
 		r.semantic = true
 		events = append(events, contentDelta(state, DeltaThinking, text))
 	}
@@ -420,11 +419,11 @@ func (r *Reducer) reasoningPart(upstream codexstream.Event) ([]Event, error) {
 		return nil, fmt.Errorf("%w: reasoning summary part lacks output index", ErrMalformedContent)
 	}
 	state, events := r.ensureReasoning(*decoded.OutputIndex, decoded.ItemID)
-	if state.closed || state.block.Thinking == "" {
+	if state.closed || state.text.Len() == 0 {
 		return events, nil
 	}
 	const separator = "\n\n"
-	state.block.Thinking += separator
+	state.text.WriteString(separator)
 	r.semantic = true
 	return append(events, contentDelta(state, DeltaThinking, separator)), nil
 }
@@ -546,12 +545,12 @@ func (r *Reducer) appendText(state *blockState, events []Event, text string, ful
 		return events
 	}
 	if full {
-		text = completionSuffix(state.block.Text, text)
+		text = completionSuffix(state.text.String(), text)
 	}
 	if text == "" {
 		return events
 	}
-	state.block.Text += text
+	state.text.WriteString(text)
 	r.semantic = true
 	return append(events, contentDelta(state, DeltaText, text))
 }
@@ -587,7 +586,10 @@ func (r *Reducer) close(state *blockState) ([]Event, error) {
 	}
 	var events []Event
 	switch state.block.Type {
+	case BlockText:
+		state.block.Text = state.text.String()
 	case BlockThinking:
+		state.block.Thinking = state.text.String()
 		if state.encrypted == "" {
 			return nil, ErrMissingReasoningSignature
 		}
@@ -714,14 +716,12 @@ func (r *Reducer) finish(upstream codexstream.Event) ([]Event, error) {
 	if len(decoded.Response) == 0 || json.Unmarshal(decoded.Response, &response) != nil {
 		return nil, fmt.Errorf("%w: invalid terminal response", ErrMalformedContent)
 	}
-	r.termRaw = bytes.Clone(decoded.Response)
+	r.termRaw = decoded.Response
 	r.termType = upstream.Type
 
 	var events []Event
-	states := append([]*blockState(nil), r.blocks...)
-	sort.Slice(states, func(i, j int) bool { return states[i].index < states[j].index })
 	if upstream.Type == "response.failed" {
-		for _, state := range states {
+		for _, state := range r.blocks {
 			if state.closed {
 				continue
 			}
@@ -735,7 +735,7 @@ func (r *Reducer) finish(upstream codexstream.Event) ([]Event, error) {
 		r.finalErr = fmt.Errorf("%w: %s", ErrUpstreamFailed, message)
 		return events, r.finalErr
 	}
-	for _, state := range states {
+	for _, state := range r.blocks {
 		if upstream.Type == "response.incomplete" && !state.closed &&
 			state.block.Type == BlockToolUse && !validJSONObject(state.block.Input) {
 			// SSE clients already saw the partial deltas. A buffered message
@@ -829,10 +829,8 @@ func (r *Reducer) failFromErrorEvent(upstream codexstream.Event) ([]Event, error
 		Message string         `json:"message"`
 	}
 	_ = json.Unmarshal(upstream.Raw, &payload)
-	states := append([]*blockState(nil), r.blocks...)
-	sort.Slice(states, func(i, j int) bool { return states[i].index < states[j].index })
 	var events []Event
-	for _, state := range states {
+	for _, state := range r.blocks {
 		if state.closed {
 			continue
 		}

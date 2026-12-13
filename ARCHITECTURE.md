@@ -54,7 +54,10 @@ Grouped by where each package sits in a request's path, entry to exit.
 Every backend request replays full history with `store:false`. Persistent state is
 limited to shared `~/.codex/auth.json`, Clodex's `~/.codex/models_cache.clodex.json`, and redacted
 wire diagnostics under `~/.clodex/wire`. Process state is bounded telemetry,
-catalog coalescing, retry budget/breaker state, and active sessions.
+a single parsed disk catalog, coalesced discovery, retry budget/breaker state,
+active sessions, and up to 4,096 SHA-256 digests with offline token counts.
+The counter retains no prompt text. Image and audio estimates are computed
+separately from cached text counts.
 
 ## To change X, edit Y
 - Request mapping: `internal/translate/request.go`.

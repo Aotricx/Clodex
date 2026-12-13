@@ -191,24 +191,23 @@ func SSE(source []byte) []byte {
 	return output.Bytes()
 }
 
+// The decoder creates a private tree for each call, safe to redact in place.
 func redactJSONValue(value any) any {
 	switch typed := value.(type) {
 	case map[string]any:
-		redacted := make(map[string]any, len(typed))
 		for name, child := range typed {
 			if SensitiveName(name) {
-				redacted[name] = Marker
+				typed[name] = Marker
 			} else {
-				redacted[name] = redactJSONValue(child)
+				typed[name] = redactJSONValue(child)
 			}
 		}
-		return redacted
+		return typed
 	case []any:
-		redacted := make([]any, len(typed))
 		for i, child := range typed {
-			redacted[i] = redactJSONValue(child)
+			typed[i] = redactJSONValue(child)
 		}
-		return redacted
+		return typed
 	case string:
 		return Text(typed)
 	default:
