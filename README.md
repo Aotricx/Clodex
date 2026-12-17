@@ -1,7 +1,23 @@
-# Clodex
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg">
+    <img src="docs/assets/hero-light.svg" alt="Clodex, Go edition: Claude Code talks to Clodex on 127.0.0.1:8484, which talks to the ChatGPT Codex backend" width="880">
+  </picture>
+</h1>
 
 <p align="center">
-  <img src="docs/assets/blue-claude.png" alt="Blue Claude logo" width="240">
+  <a href="https://github.com/Aotricx/Clodex/actions/workflows/test.yml"><img src="https://github.com/Aotricx/Clodex/actions/workflows/test.yml/badge.svg?branch=main" alt="Test status"></a>
+  <a href="https://github.com/Aotricx/Clodex/releases/latest"><img src="https://img.shields.io/github/v/release/Aotricx/Clodex?color=257de0" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/go-1.26-00add8?logo=go&logoColor=white" alt="Go 1.26">
+  <img src="https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-6a4ce2" alt="macOS, Linux and Windows">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-666666" alt="MIT license"></a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/stats-dark.svg">
+    <img src="docs/assets/stats-light.svg" alt="1 static binary with CGO off, 0 API keys needed, 6 release targets, 0 errors in 102,875 soak requests" width="880">
+  </picture>
 </p>
 
 Clodex lets you run OpenAI's GPT/Codex models inside **Claude Code** using your existing ChatGPT subscription. You keep Claude Code's terminal UI, tool use, and agent loop, while a GPT model does the thinking on the other side.
@@ -10,7 +26,7 @@ It's a single static Go binary with no runtime dependencies, no OpenAI API keys,
 
 Anthropic-to-Codex translation, streaming, and failure handling were adapted from [raine/claude-code-proxy](https://github.com/raine/claude-code-proxy) (MIT, © Raine Virta).
 
-**Jump to:** [Let your AI set it up](#just-point-your-ai-agent-at-this) · [How it works](#how-it-works) · [Why Clodex](#why-clodex-instead-of-another-proxy) · [Before you use it](#before-you-use-it) · [Manual setup](#manual-setup) · [Commands](#commands) · [Models](#models) · [Configuration](#configuration) · [Endpoints](#endpoints) · [Troubleshooting](#troubleshooting) · [Limitations](#limitations) · [Security](#security)
+**Jump to:** [Let your AI set it up](#just-point-your-ai-agent-at-this) · [How it works](#how-it-works) · [Why Clodex](#why-clodex-instead-of-another-proxy) · [Performance](#performance) · [Before you use it](#before-you-use-it) · [Manual setup](#manual-setup) · [Commands](#commands) · [Models](#models) · [Configuration](#configuration) · [Endpoints](#endpoints) · [Troubleshooting](#troubleshooting) · [Limitations](#limitations) · [Security](#security)
 
 ## Just point your AI agent at this
 
@@ -73,6 +89,23 @@ Clodex only does one pairing: ChatGPT Codex models inside Claude Code, using you
 That trade-off is on purpose. Clodex won't add API-key mode, a second provider, or unverified models. If you want a Swiss Army knife for ten providers, another proxy is a better fit. If you want Codex models in Claude Code to feel native instead of fragile, use this.
 
 See [`docs/EVIDENCE.md`](docs/EVIDENCE.md) for what has been verified end to end against the live backend, and [Limitations](#limitations) for the known edges.
+
+## Performance
+
+Clodex is network-bound: the Codex backend's response time dominates every request, so the proxy's job is to add as little as possible and stay steady. Measured on an Apple M5 Max over loopback against a local fake Codex upstream, release build:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/soak-dark.svg">
+  <img src="docs/assets/soak-light.svg" alt="Resident memory over a 30-minute soak: flat at about 43 MiB, zero errors" width="880">
+</picture>
+
+| Check | Result |
+|---|---|
+| **30-minute soak** | 102,875 requests, zero errors, memory flat at about 43 MiB |
+| **240 concurrent clients** | about 31 ms added on top of the upstream (p50), 40 ms (p99), 705 requests/s |
+| **Cancellation** | 50 of 50 mid-stream client disconnects tore down the upstream request |
+| **Startup** | 24 ms from launch to listening |
+| **Binary** | one static 22 MB binary per platform, no runtime dependencies |
 
 ## Before you use it
 

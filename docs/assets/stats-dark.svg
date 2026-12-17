@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="112" viewBox="0 0 880 112" role="img" aria-label="1 static binary, CGO off; 0 API keys needed; 6 release targets; 0 errors in 102,875 soak requests">
+<title>1 static binary, CGO off; 0 API keys needed; 6 release targets; 0 errors in 102,875 soak requests</title>
+<rect x="0.5" y="0.5" width="207.0" height="111" rx="12" fill="#161b22" stroke="rgba(255,255,255,0.10)"/>
+<text x="20.0" y="58.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="36" font-weight="650" fill="#efefef" text-anchor="start" letter-spacing="-0.5">1</text>
+<text x="20.0" y="86.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="14" font-weight="400" fill="#9c9c9c" text-anchor="start">static binary, CGO off</text>
+<rect x="224.5" y="0.5" width="207.0" height="111" rx="12" fill="#161b22" stroke="rgba(255,255,255,0.10)"/>
+<text x="244.0" y="58.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="36" font-weight="650" fill="#efefef" text-anchor="start" letter-spacing="-0.5">0</text>
+<text x="244.0" y="86.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="14" font-weight="400" fill="#9c9c9c" text-anchor="start">API keys needed</text>
+<rect x="448.5" y="0.5" width="207.0" height="111" rx="12" fill="#161b22" stroke="rgba(255,255,255,0.10)"/>
+<text x="468.0" y="58.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="36" font-weight="650" fill="#efefef" text-anchor="start" letter-spacing="-0.5">6</text>
+<text x="468.0" y="86.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="14" font-weight="400" fill="#9c9c9c" text-anchor="start">release targets</text>
+<rect x="672.5" y="0.5" width="207.0" height="111" rx="12" fill="#161b22" stroke="rgba(255,255,255,0.10)"/>
+<text x="692.0" y="58.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="36" font-weight="650" fill="#efefef" text-anchor="start" letter-spacing="-0.5">0</text>
+<text x="692.0" y="86.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="14" font-weight="400" fill="#9c9c9c" text-anchor="start">errors in 102,875 soak requests</text>
+</svg>

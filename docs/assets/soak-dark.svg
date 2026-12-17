@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="300" viewBox="0 0 880 300" role="img" aria-label="Memory stays flat across a 30-minute soak">
+<title>Memory stays flat across a 30-minute soak</title>
+<rect width="880" height="300" rx="12" fill="#0d1117"/>
+<text x="0.0" y="20.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="15" font-weight="600" fill="#efefef" text-anchor="start">Memory stays flat across a 30-minute soak</text>
+<text x="0.0" y="38.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="12" font-weight="400" fill="#9c9c9c" text-anchor="start">MiB, sampled every 30 s · 6 clients alternating streaming and buffered · zero errors</text>
+<line x1="52" y1="260.0" x2="750" y2="260.0" stroke="#474747" stroke-width="1"/>
+<text x="44.0" y="264.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="11.5" font-weight="400" fill="#9c9c9c" text-anchor="end" font-variant-numeric="tabular-nums">0</text>
+<line x1="52" y1="220.8" x2="750" y2="220.8" stroke="#262c36" stroke-width="1"/>
+<text x="44.0" y="224.8" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="11.5" font-weight="400" fill="#9c9c9c" text-anchor="end" font-variant-numeric="tabular-nums">10</text>
+<line x1="52" y1="181.6" x2="750" y2="181.6" stroke="#262c36" stroke-width="1"/>
+<text x="44.0" y="185.6" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="11.5" font-weight="400" fill="#9c9c9c" text-anchor="end" font-variant-numeric="tabular-nums">20</text>
+<line x1="52" y1="142.4" x2="750" y2="142.4" stroke="#262c36" stroke-width="1"/>
+<text x="44.0" y="146.4" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="11.5" font-weight="400" fill="#9c9c9c" text-anchor="end" font-variant-numeric="tabular-nums">30</text>
+<line x1="52" y1="103.2" x2="750" y2="103.2" stroke="#262c36" stroke-width="1"/>
+<text x="44.0" y="107.2" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="11.5" font-weight="400" fill="#9c9c9c" text-anchor="end" font-variant-numeric="tabular-nums">40</text>
+<line x1="52" y1="64.0" x2="750" y2="64.0" stroke="#262c36" stroke-width="1"/>
+<text x="44.0" y="68.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="11.5" font-weight="400" fill="#9c9c9c" text-anchor="end" font-variant-numeric="tabular-nums">50</text>
+<text x="52.0" y="278.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="11.5" font-weight="400" fill="#9c9c9c" text-anchor="middle">0 min</text>
+<text x="168.3" y="278.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="11.5" font-weight="400" fill="#9c9c9c" text-anchor="middle">5 min</text>
+<text x="284.7" y="278.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="11.5" font-weight="400" fill="#9c9c9c" text-anchor="middle">10 min</text>
+<text x="401.0" y="278.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="11.5" font-weight="400" fill="#9c9c9c" text-anchor="middle">15 min</text>
+<text x="517.3" y="278.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="11.5" font-weight="400" fill="#9c9c9c" text-anchor="middle">20 min</text>
+<text x="633.7" y="278.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="11.5" font-weight="400" fill="#9c9c9c" text-anchor="middle">25 min</text>
+<text x="750.0" y="278.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="11.5" font-weight="400" fill="#9c9c9c" text-anchor="middle">30 min</text>
+<path d="M52.0,123.2 L63.6,93.1 L168.3,97.2 L284.7,93.0 L401.0,91.0 L517.3,90.8 L633.7,90.5 L750.0,90.4 L750.0,260.0 L52.0,260.0 z" fill="#e76624" fill-opacity="0.10"/>
+<path d="M52.0,123.2 L63.6,93.1 L168.3,97.2 L284.7,93.0 L401.0,91.0 L517.3,90.8 L633.7,90.5 L750.0,90.4" fill="none" stroke="#e76624" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="750.0" cy="90.4" r="4.5" fill="#e76624" stroke="#0d1117" stroke-width="2"/>
+<text x="762.0" y="88.4" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="12.5" font-weight="400" fill="#9c9c9c" text-anchor="start">Go edition</text>
+<text x="762.0" y="105.4" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13" font-weight="600" fill="#efefef" text-anchor="start">43.3 MiB</text>
+</svg>
