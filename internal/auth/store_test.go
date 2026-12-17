@@ -880,3 +880,61 @@ func rawInt(value json.RawMessage) (int, error) {
 	}
 	return strconv.Atoi(string(value))
 }
+
+func TestRemoveWaitsForAuthWriter(t *testing.T) {
+	store := &Store{Path: filepath.Join(t.TempDir(), "auth.json")}
+	if err := os.WriteFile(store.Path, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	held, err := lockAuth(t.Context(), store.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- store.Remove(ctx) }()
+	if err := <-done; !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("remove under lock: %v", err)
+	}
+	if _, err := os.Stat(store.Path); err != nil {
+		t.Fatal(err)
+	}
+	if err := held.Unlock(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Remove(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(store.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("file after removal: %v", err)
+	}
+}
+
+func TestRemoveOnlyUnlinksAuthSymlink(t *testing.T) {
+	dir := t.TempDir()
+	store := &Store{Path: filepath.Join(dir, "auth.json")}
+	target := filepath.Join(dir, "shared.json")
+	for _, existing := range []bool{false, true} {
+		if existing {
+			if err := os.WriteFile(target, []byte("shared"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Symlink(target, store.Path); err != nil {
+			t.Skipf("cannot create symlinks: %v", err)
+		}
+		if err := store.Remove(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(store.Path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("link after removal: %v", err)
+		}
+		if existing {
+			if data, err := os.ReadFile(target); err != nil || string(data) != "shared" {
+				t.Fatal("changed symlink target")
+			}
+		}
+	}
+}

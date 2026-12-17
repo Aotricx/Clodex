@@ -25,7 +25,7 @@ Set up Clodex for me from https://github.com/Aotricx/Clodex.
 2. Download the matching binary and .sha256 file from the latest GitHub release
    (https://github.com/Aotricx/Clodex/releases/latest), verify the checksum,
    make it executable, and install it on my PATH as `clodex`
-   (or build from source with Go 1.26+ if needed).
+   (or build from source with the release workflow’s pinned Go toolchain if needed).
 3. Run `clodex version` and `clodex auth status`.
 4. If I'm not already authenticated (no ~/.codex/auth.json), stop and tell me
    to run `clodex auth login` (or `clodex auth device` if I'm on a headless box)
@@ -100,10 +100,10 @@ chmod +x clodex-darwin-arm64
 mv clodex-darwin-arm64 /usr/local/bin/clodex
 ```
 
-Or build from source (the only path that needs Go 1.26+; `clodex version` will print `dev` since release tags are stamped at release time):
+To build from source, use the Go toolchain pinned in the release workflow. Local builds report `dev` when you run `clodex version`.
 
 ```sh
-go build -o clodex ./cmd/clodex
+GOTOOLCHAIN=go1.26.12 go build -o clodex ./cmd/clodex
 ```
 
 **Upgrading while a proxy is running:** stop and restart any older `clodex serve` process before launching Claude Code, or set `CLODEX_PORT` to a different port. The launcher checks that an existing proxy uses the same auth file path, so use separate ports if you juggle multiple `CODEX_HOME` profiles.
@@ -153,7 +153,7 @@ claude
 | `clodex auth login` | Browser PKCE sign-in; writes a Codex-compatible `~/.codex/auth.json` |
 | `clodex auth device` | Headless device-code sign-in for machines without a browser |
 | `clodex auth status` | Print credential source, masked account, plan, and token expiry |
-| `clodex auth logout` | Remove stored credentials |
+| `clodex auth logout` | Remove the shared local `auth.json` file. This also signs the Codex CLI out of that profile. Remote tokens remain valid until revoked or expired. |
 | `clodex claude [--model M] [--small-fast-model M] [-- <claude args>]` | Reuse or start the proxy, then launch Claude Code against it. `--model` sets the main model (`slug[:effort][:fast]`); `--small-fast-model` sets the model for Claude Code's cheap background calls; everything after `--` goes to `claude` untouched |
 | `clodex version` | Print the build version |
 | `clodex licenses` | Print embedded third-party attributions |
@@ -229,12 +229,12 @@ All routes listen on `127.0.0.1` only and require no authentication.
 
 | Route | Purpose |
 | --- | --- |
-| `GET /healthz` | Health and identity check used by `clodex claude` (status, service name, version) |
+| `GET /healthz` | Health and identity check used by `clodex claude` (status, service name, version and a hash of the auth file path) |
 | `GET /status` | Auth summary, catalog source/freshness, rate limits, translation warnings, retry/breaker counters, active sessions, and latency ring buffer for the last 64 calls (`timing`: TTFT, total, upstream wait, first event, commit gate, attempt counts) |
 | `GET /v1/models` | Catalog-derived model list (canonical GPT IDs plus carrier twins) |
 | `GET /v1/models/{id}` | Metadata for a single model or variant |
 | `POST /v1/messages` | Anthropic Messages endpoint (streaming or buffered, through one ordered reducer) |
-| `POST /v1/messages/count_tokens` | Exact offline `o200k_base` token counting with no network call |
+| `POST /v1/messages/count_tokens` | Count text with `o200k_base` and estimate media offline using the current profile’s cached catalog or the embedded models |
 
 A couple of API details:
 - **No artificial output cap:** the Codex backend doesn't expose an output-token cap and rejects an output-limit field, so Clodex accepts Anthropic's `max_tokens` (logging a translation warning) instead of making up a number. Upstream output limits map to `stop_reason: max_tokens`, and content filters map to `stop_reason: refusal`.
@@ -244,7 +244,7 @@ A couple of API details:
 
 | Problem | Why it happens | Fix |
 | --- | --- | --- |
-| `clodex claude requires credentials in .../auth.json; run clodex auth login or clodex auth device first` | `clodex claude` refuses to launch without credentials (unlike `clodex serve`, which starts up and fails on the first request). Both respect `CODEX_HOME`. | Run `clodex auth login` or `clodex auth device`. |
+| `clodex claude requires credentials in <redacted>; run clodex auth login or clodex auth device first` | `clodex claude` refuses to launch without credentials (unlike `clodex serve`, which starts up and fails on the first request). Both respect `CODEX_HOME`. | Run `clodex auth login` or `clodex auth device`. |
 | `foreign listener on Clodex port at http://127.0.0.1:8484` | Something else is already on that port and failed the `/healthz` identity check. Clodex won't reuse or kill it. | Stop whatever is using port 8484, or set `CLODEX_PORT` to a free port (`serve` also accepts `--port`). |
 | `proxy did not become healthy within <timeout>` or `proxy exited before becoming healthy` | The background proxy `clodex claude` tried to spawn never came up or crashed on boot. | Run `clodex serve --port <N>` directly in a terminal to see the startup error. |
 | `find claude executable: ...` | `claude` isn't on your `PATH`. | Install Claude Code or fix your `PATH`. |
@@ -266,7 +266,7 @@ Things you can actually notice in day-to-day use. For the full verification ledg
 
 Clodex binds only to IPv4 loopback (`127.0.0.1`), only accepts `Host` headers for `127.0.0.1` and `localhost`, and blocks cross-origin browser writes. Local processes on the same machine are trusted and can reach the port without a secret (`ANTHROPIC_AUTH_TOKEN=clodex-loopback-dummy` is just a placeholder so Claude Code is happy). Don't tunnel or expose the port off your machine.
 
-Wire dumps under `~/.clodex/wire` redact recognizable tokens and account IDs, but they still contain your prompts, tool data, and model replies. Treat that directory as private.
+Wire dumps under `~/.clodex/wire` redact recognizable credentials, account IDs, media payloads, attachment URLs and streamed output fragments. Prompts, tool data and complete model replies can still contain sensitive information. Keep these files private and review them before sharing.
 
 ## Credits and license
 

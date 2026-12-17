@@ -19,7 +19,9 @@ import (
 const Marker = "<redacted>"
 
 var (
-	bearerPattern           = regexp.MustCompile(`(?i)(\bbearer[ \t]+)[A-Za-z0-9._~+/\-=]+`)
+	cookieHeaderPattern     = regexp.MustCompile(`(?im)(^[ \t]*(?:set-)?cookie:[ \t]*)[^\r\n]+`)
+	emailPattern            = regexp.MustCompile(`[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b`)
+	authorizationPattern    = regexp.MustCompile(`(?i)(\b(?:bearer|authorization:[ \t]*basic)[ \t]+)[A-Za-z0-9._~+/\-=]+`)
 	jwtPattern              = regexp.MustCompile(`[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`)
 	apiKeyPattern           = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}`)
 	credentialPathPattern   = regexp.MustCompile(`(?i)(?:~[/\\]|\$HOME[/\\]|[A-Za-z]:[/\\]|[/\\.][/\\]|[/\\])[^\s"'<>]*(?:auth\.json|models_cache(?:\.clodex)?\.json)`)
@@ -28,7 +30,7 @@ var (
 	textBarePattern         = regexp.MustCompile(textSecretPrefix + `[^\s,;&"']+`)
 )
 
-const textSecretPrefix = `(?i)(^|[^A-Za-z0-9])((?:"|')?(?:token|auth[-_]?token|session[-_]?token|access[-_]?token|refresh[-_]?token|id[-_]?token|api[-_]?key|cookie|set[-_]?cookie|(?:(?:chatgpt|openai)[-_]?)?account[-_]?id|email|client[-_]?secret|password|code[-_]?verifier)(?:"|')?[ \t]*[:=][ \t]*)`
+const textSecretPrefix = `(?i)(^|[^A-Za-z0-9])((?:"|')?(?:token|auth[-_]?token|session[-_]?token|access[-_]?token|refresh[-_]?token|id[-_]?token|api[-_]?key|cookie|set[-_]?cookie|(?:(?:chatgpt|openai)[-_]?)?account[-_]?id|email|client[-_]?secret|password|code[-_]?verifier|authorization[-_]?code|device[-_]?auth[-_]?id|user[-_]?code|encrypted[-_]?content)(?:"|')?[ \t]*[:=][ \t]*)`
 
 var sensitiveFieldNames = map[string]struct{}{
 	"accesstoken":        {},
@@ -54,6 +56,9 @@ var sensitiveFieldNames = map[string]struct{}{
 	"password":           {},
 	"encryptedcontent":   {},
 	"audiourl":           {},
+	"imageurl":           {},
+	"fileurl":            {},
+	"filedata":           {},
 }
 
 var extraSensitiveQueryNames = map[string]struct{}{
@@ -157,16 +162,17 @@ func JSON(source []byte) ([]byte, error) {
 	return bytes.TrimSuffix(output.Bytes(), []byte{'\n'}), nil
 }
 
-// Text removes Bearer values and syntactically JWT-like values while leaving
+// Text removes credentials, email addresses and auth paths while leaving
 // benign dotted versions, IP addresses, and ordinary dotted text unchanged.
 func Text(source string) string {
-	redacted := textDoubleQuotedPattern.ReplaceAllString(source, "${1}${2}\""+Marker+"\"")
+	redacted := cookieHeaderPattern.ReplaceAllString(source, "${1}"+Marker)
+	redacted = textDoubleQuotedPattern.ReplaceAllString(redacted, "${1}${2}\""+Marker+"\"")
 	redacted = textSingleQuotedPattern.ReplaceAllString(redacted, "${1}${2}'"+Marker+"'")
 	redacted = textBarePattern.ReplaceAllString(redacted, "${1}${2}"+Marker)
-	redacted = bearerPattern.ReplaceAllString(redacted, "${1}"+Marker)
+	redacted = authorizationPattern.ReplaceAllString(redacted, "${1}"+Marker)
 	redacted = apiKeyPattern.ReplaceAllString(redacted, Marker)
 	redacted = credentialPathPattern.ReplaceAllString(redacted, Marker)
-	return redactJWTs(redacted)
+	return emailPattern.ReplaceAllString(redactJWTs(redacted), Marker)
 }
 
 // SSE redacts each SSE frame while preserving fields, blank event delimiters,
@@ -195,8 +201,12 @@ func SSE(source []byte) []byte {
 func redactJSONValue(value any) any {
 	switch typed := value.(type) {
 	case map[string]any:
+		// Output tokens and tool arguments can split credentials across
+		// frames. Keep event metadata and redact the complete done event
+		// normally, but never persist the individual fragments.
+		event, _ := typed["type"].(string)
 		for name, child := range typed {
-			if SensitiveName(name) {
+			if SensitiveName(name) || (name == "delta" && strings.HasSuffix(event, ".delta")) {
 				typed[name] = Marker
 			} else {
 				typed[name] = redactJSONValue(child)

@@ -769,3 +769,35 @@ func BenchmarkResolveFreshCatalog(b *testing.B) {
 		}
 	}
 }
+
+func TestResolveOfflineNeverDiscovers(t *testing.T) {
+	now := time.Now().UTC()
+	path := filepath.Join(t.TempDir(), "models.json")
+	manager, calls, closeServer := liveManager(t, now, path, http.StatusOK, liveModelsJSON("network"))
+	defer closeServer()
+	cached := validCatalog()
+	cached.FetchedAt = now.Add(-24 * time.Hour)
+	cached.Models[0].Slug = "offline-only"
+	for _, scope := range []string{"", manager.cacheScope(), "different-workspace"} {
+		if scope != "" {
+			cached.CacheScope = scope
+			if err := Save(path, cached); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := manager.ResolveOffline(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if scope == manager.cacheScope() {
+			if got.Source != SourceCache || got.Catalog.Models[0].Slug != "offline-only" {
+				t.Fatal("expected scoped stale model")
+			}
+		} else if got.Source != SourceFallback {
+			t.Fatal("expected embedded models")
+		}
+	}
+	if calls.Load() != 0 {
+		t.Fatal("offline resolution made a discovery request")
+	}
+}

@@ -169,17 +169,9 @@ func TestHandlerConcurrentStatusCountTokensAndCatalogManagerRefresh(t *testing.T
 		t.Fatal("catalog refresh never reached discovery")
 	}
 
-	var countResolvers atomic.Int64
-	allCountsEntered := make(chan struct{})
-	resolver := catalogResolverFunc(func(ctx context.Context) (catalog.Resolution, error) {
-		if countResolvers.Add(1) == callers {
-			close(allCountsEntered)
-		}
-		return manager.Resolve(ctx)
-	})
 	state := clodexstatus.New("test")
 	handler, err := New(Options{
-		Version: "test", Status: state, Catalog: resolver, Counter: mustCounter(t), DefaultModel: "gpt-5.6-luna:low",
+		Version: "test", Status: state, Catalog: manager, Counter: mustCounter(t), DefaultModel: "gpt-5.6-luna:low",
 		Messages: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}),
 	})
 	if err != nil {
@@ -206,11 +198,6 @@ func TestHandlerConcurrentStatusCountTokensAndCatalogManagerRefresh(t *testing.T
 			countResults <- response.Code
 		}()
 	}
-	select {
-	case <-allCountsEntered:
-	case <-time.After(time.Second):
-		t.Fatal("count_tokens callers did not join catalog refresh")
-	}
 	for range callers {
 		select {
 		case statusCode := <-statusResults:
@@ -221,13 +208,18 @@ func TestHandlerConcurrentStatusCountTokensAndCatalogManagerRefresh(t *testing.T
 			t.Fatal("/status blocked behind catalog refresh")
 		}
 	}
-	releaseOnce.Do(func() { close(refreshRelease) })
-	group.Wait()
 	for range callers {
-		if statusCode := <-countResults; statusCode != http.StatusOK {
-			t.Errorf("concurrent count_tokens = %d", statusCode)
+		select {
+		case statusCode := <-countResults:
+			if statusCode != http.StatusOK {
+				t.Errorf("concurrent count_tokens = %d", statusCode)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("offline count_tokens blocked behind catalog refresh")
 		}
 	}
+	releaseOnce.Do(func() { close(refreshRelease) })
+	group.Wait()
 	if err := <-refreshDone; err != nil {
 		t.Fatalf("catalog refresh error = %v", err)
 	}

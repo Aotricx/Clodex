@@ -13,6 +13,11 @@
 # vcs.modified=true, which published v0.1.0/v0.1.1 assets as "+dirty".
 /dist/
 /build/
+/clodex
+/.clodex/
+*.wire.json
+/auth.json
+/models_cache.clodex.json
 
 # Test binary, built with `go test -c`
 *.test

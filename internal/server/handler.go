@@ -30,6 +30,7 @@ var maxJSONBodyBytes = defaultMaxJSONBodyBytes
 // CatalogResolver is implemented by catalog.Manager.
 type CatalogResolver interface {
 	Resolve(context.Context) (catalog.Resolution, error)
+	ResolveOffline(context.Context) (catalog.Resolution, error)
 }
 
 // RequestCounter is implemented by tokenizer.Counter.
@@ -192,7 +193,7 @@ func (handler *Handler) countTokens(writer http.ResponseWriter, request *http.Re
 		handler.writeAnyError(writer, err)
 		return
 	}
-	resolution, err := handler.resolveCatalog(request.Context())
+	resolution, err := handler.catalog.ResolveOffline(request.Context())
 	if err != nil {
 		handler.writeError(writer, http.StatusServiceUnavailable, "api_error", redact.Text(err.Error()))
 		return

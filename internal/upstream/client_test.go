@@ -719,3 +719,11 @@ func TestAccountSwitchBeforeRetryDoesNotSendOrDump(t *testing.T) {
 		t.Fatalf("unsent request dumped: %v, err=%v", files, err)
 	}
 }
+
+func TestMalformedWireJSONIsWithheld(t *testing.T) {
+	for _, contentType := range []string{"application/json", ""} {
+		if got := redactBody([]byte(`{"authorization":"private`), contentType); strings.Contains(got, "private") {
+			t.Fatal("malformed JSON leaked into diagnostic")
+		}
+	}
+}

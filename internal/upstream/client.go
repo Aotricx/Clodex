@@ -418,10 +418,13 @@ func redactBody(body []byte, contentType string) string {
 	if strings.Contains(strings.ToLower(contentType), "text/event-stream") {
 		return string(redact.SSE(body))
 	}
-	if json.Valid(body) {
+	trimmed := bytes.TrimSpace(body)
+	structured := bytes.HasPrefix(trimmed, []byte("{")) || bytes.HasPrefix(trimmed, []byte("["))
+	if structured || strings.Contains(strings.ToLower(contentType), "json") || json.Valid(body) {
 		if redacted, err := redact.JSON(body); err == nil {
 			return string(redacted)
 		}
+		return redact.Marker
 	}
 	return redact.Text(string(body))
 }

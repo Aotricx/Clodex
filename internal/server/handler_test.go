@@ -48,6 +48,10 @@ func TestHandlerGetsCatalogModelByID(t *testing.T) {
 	}
 }
 
+func (f catalogResolverFunc) ResolveOffline(ctx context.Context) (catalog.Resolution, error) {
+	return f(ctx)
+}
+
 func (f catalogResolverFunc) Resolve(ctx context.Context) (catalog.Resolution, error) {
 	return f(ctx)
 }

@@ -150,19 +150,7 @@ func (s *Service) Logout(ctx context.Context) error {
 	if s == nil {
 		return errors.New("auth service is nil")
 	}
-	if ctx == nil {
-		return errors.New("auth context is nil")
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if s.Store == nil {
-		return errors.New("auth store is nil")
-	}
-	if s.Store.Path == "" {
-		return errors.New("auth store path is empty")
-	}
-	if err := os.Remove(s.Store.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := s.Store.Remove(ctx); err != nil {
 		return safeWrap("logout", err)
 	}
 	return nil

@@ -86,6 +86,42 @@ func (s *Store) Read() (*File, error) {
 	return file, err
 }
 
+// Remove unlinks the configured auth file without following a symlink.
+func (s *Store) Remove(ctx context.Context) error {
+	if err := contextError(ctx); err != nil {
+		return err
+	}
+	if err := s.validatePath(); err != nil {
+		return err
+	}
+	// Serialize with refresh and login through their final rename. Otherwise
+	// a refresh can restore credentials after logout has reported success.
+	info, err := os.Lstat(s.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	// For symlinks, remove only the link. The target can be missing or
+	// owned by another profile, and its directory need not be writable.
+	if info.Mode()&os.ModeSymlink == 0 {
+		held, err := lockAuth(ctx, s.Path)
+		if err != nil {
+			return err
+		}
+		defer held.Unlock()
+	}
+	processUpdateMu.Lock()
+	defer processUpdateMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := os.Remove(s.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // Summary reads current disk state and returns only redacted status.
 func (s *Store) Summary() (Summary, error) {
 	file, err := s.Read()

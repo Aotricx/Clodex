@@ -688,3 +688,36 @@ func lineEndings(input []byte) string {
 	}
 	return endings.String()
 }
+
+func TestSSEHidesSecretsSplitAcrossEvents(t *testing.T) {
+	input := []byte("data: {\"type\":\"response.output_text.delta\",\"delta\":\"Bearer \"}\n\n" +
+		"data: {\"type\":\"response.output_text.delta\",\"delta\":\"private-value\"}\n\n" +
+		"data: {\"type\":\"response.function_call_arguments.delta\",\"delta\":\"private-argument\"}\n\n")
+	got := string(SSE(input))
+	if strings.Contains(got, "private-") || strings.Count(got, Marker) != 3 || !strings.Contains(got, "response.function_call_arguments.delta") {
+		t.Fatalf("unexpected stream diagnostic: %s", got)
+	}
+}
+
+func TestTextCredentialForms(t *testing.T) {
+	for _, input := range []string{
+		"Authorization: Basic cHJpdmF0ZQ==",
+		"Cookie: first=one; second=two",
+		"contact user@example.test",
+		"authorization_code=code-value",
+		"device_auth_id=device-value",
+		"encrypted_content=cipher-value",
+		"account_id=acct-value",
+	} {
+		if got := Text(input); !strings.HasSuffix(got, Marker) || strings.Contains(got, "two") {
+			t.Errorf("unredacted %q", got)
+		}
+	}
+}
+
+func TestJSONHidesMediaAndSignedURLs(t *testing.T) {
+	got, err := JSON([]byte(`{"input":[{"image_url":"data:image/png;base64,cHJpdmF0ZQ=="},{"file_url":"https://example.test/file?sig=private"},{"file_data":"data:application/pdf;base64,cHJpdmF0ZQ=="},{"audio_url":"private"}]}`))
+	if err != nil || bytes.Count(got, []byte(Marker)) != 4 || bytes.Contains(got, []byte("private")) || bytes.Contains(got, []byte("base64")) {
+		t.Fatalf("media still present: %s %v", got, err)
+	}
+}

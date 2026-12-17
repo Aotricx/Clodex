@@ -124,7 +124,7 @@ func LoadServe(args []string, lookupEnv func(string) (string, bool)) (Config, er
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
 	flags.SetOutput(&usage)
 	flags.Var((*decimalIntValue)(&cfg.Port), "port", "loopback listen port")
-	flags.BoolVar(&cfg.DebugWire, "debug-wire", cfg.DebugWire, "log wire traffic")
+	flags.BoolVar(&cfg.DebugWire, "debug-wire", cfg.DebugWire, "save all wire dumps (may include private content)")
 	flags.Usage = func() {
 		fmt.Fprintf(flags.Output(), "Usage: clodex serve [--port N] [--debug-wire]\n")
 		flags.PrintDefaults()

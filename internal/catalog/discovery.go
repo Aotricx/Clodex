@@ -287,6 +287,16 @@ type Manager struct {
 // Resolve returns the best valid catalog available without erasing failures
 // that caused a stale-cache or fallback selection.
 func (m *Manager) Resolve(ctx context.Context) (Resolution, error) {
+	return m.resolve(ctx, false)
+}
+
+// ResolveOffline uses the current account's disk catalog, even when stale,
+// or the embedded models. Token counting must never join or start discovery.
+func (m *Manager) ResolveOffline(ctx context.Context) (Resolution, error) {
+	return m.resolve(ctx, true)
+}
+
+func (m *Manager) resolve(ctx context.Context, offline bool) (Resolution, error) {
 	if ctx == nil {
 		return Resolution{}, errors.New("resolve Codex catalog: nil context")
 	}
@@ -303,6 +313,10 @@ func (m *Manager) Resolve(ctx context.Context) (Resolution, error) {
 		now := m.now()
 		scope := m.cacheScope()
 		cached, cacheErr := m.loadMatchingCache(scope)
+		if offline {
+			result, err := localResolution(cached, scope, now, cacheErr, nil)
+			return detachedResolution(result), err
+		}
 		if cacheErr == nil && cached != nil && cached.Fresh(now, m.ttl(), ClientVersion, BackendURL) {
 			return detachedResolution(Resolution{Catalog: *cached, Source: SourceCache, Age: cached.Age(now)}), ctx.Err()
 		}
@@ -366,6 +380,10 @@ func (m *Manager) resolveSlow(ctx context.Context, cached *Catalog, cacheErr err
 		return Resolution{Catalog: live, Source: SourceLive, Age: live.Age(now), CacheError: cacheErr}, nil
 	}
 
+	return localResolution(cached, currentScope, now, cacheErr, liveErr)
+}
+
+func localResolution(cached *Catalog, currentScope string, now time.Time, cacheErr, liveErr error) (Resolution, error) {
 	if cached != nil && cached.CacheScope == currentScope {
 		return Resolution{
 			Catalog:    *cached,

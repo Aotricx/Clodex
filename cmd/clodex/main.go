@@ -275,10 +275,11 @@ Usage:
   clodex auth login
   clodex auth device
   clodex auth status
-  clodex auth logout
+  clodex auth logout    Remove the login file shared with Codex CLI
   clodex claude [--model MODEL] [--small-fast-model MODEL] [-- <claude args>]
   clodex version
   clodex licenses
+  clodex help
 
 The proxy always binds 127.0.0.1. Configuration also accepts CLODEX_PORT,
 CLODEX_MODEL, CLODEX_SMALL_FAST_MODEL, CLODEX_DEBUG_WIRE, and retry variables.
