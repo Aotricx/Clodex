@@ -1,9 +1,9 @@
-<h1 align="center">
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg">
     <img src="docs/assets/hero-light.svg" alt="Clodex, Go edition: Claude Code talks to Clodex on 127.0.0.1:8484, which talks to the ChatGPT Codex backend" width="880">
   </picture>
-</h1>
+</p>
 
 <p align="center">
   <a href="https://github.com/Aotricx/Clodex/actions/workflows/test.yml"><img src="https://github.com/Aotricx/Clodex/actions/workflows/test.yml/badge.svg?branch=main" alt="Test status"></a>
@@ -16,7 +16,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/stats-dark.svg">
-    <img src="docs/assets/stats-light.svg" alt="1 static binary with CGO off, 0 API keys needed, 6 release targets, 0 errors in 102,875 soak requests" width="880">
+    <img src="docs/assets/stats-light.svg" alt="1 static binary with CGO off, 0 API keys needed, 6 release targets, 0 errors in a 30-minute soak" width="880">
   </picture>
 </p>
 
