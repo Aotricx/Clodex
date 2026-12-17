@@ -29,7 +29,16 @@ It's a single static Go binary with no runtime dependencies, no OpenAI API keys,
 
 Anthropic-to-Codex translation, streaming, and failure handling were adapted from [raine/claude-code-proxy](https://github.com/raine/claude-code-proxy) (MIT, © Raine Virta).
 
-**Jump to:** [Let your AI set it up](#just-point-your-ai-agent-at-this) · [How it works](#how-it-works) · [Why Clodex](#why-clodex-instead-of-another-proxy) · [Performance](#performance) · [Before you use it](#before-you-use-it) · [Manual setup](#manual-setup) · [Commands](#commands) · [Models](#models) · [Configuration](#configuration) · [Endpoints](#endpoints) · [Troubleshooting](#troubleshooting) · [Limitations](#limitations) · [Security](#security)
+**Jump to:** [Who it's for](#who-its-for) · [Let your AI set it up](#just-point-your-ai-agent-at-this) · [How it works](#how-it-works) · [Why Clodex](#why-clodex-instead-of-another-proxy) · [Performance](#performance) · [Before you use it](#before-you-use-it) · [Manual setup](#manual-setup) · [Commands](#commands) · [Models](#models) · [Configuration](#configuration) · [Endpoints](#endpoints) · [Troubleshooting](#troubleshooting) · [Limitations](#limitations) · [Security](#security)
+
+## Who it's for
+
+If you like GPT models and don't care about your harness, try the Codex app. Clodex is for people who've built their workflow on Claude Code and want GPT models without leaving it:
+
+- **Your setup carries over.** CLAUDE.md, hooks, skills, subagents, MCP servers, slash commands and permissions all keep working.
+- **Use the ChatGPT plan you already pay for.** No API keys, no per-token bill.
+- **Keep going when you hit Claude limits,** or pick the model per task, all in the same terminal.
+- **Teams don't retrain.** Try GPT models without rolling out a second tool.
 
 ## Just point your AI agent at this
 
