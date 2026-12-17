@@ -243,8 +243,12 @@ func Run(ctx context.Context, args []string, options Options) error {
 	if err := ensureProxy(ctx, healthURL, baseEnvironment, options, dependencies); err != nil {
 		return err
 	}
+	claudeArgs, autoModeNotice := withAutoModeOff(parsed.ClaudeArgs)
+	if autoModeNotice != "" {
+		fmt.Fprintln(dependencies.Stderr, autoModeNotice)
+	}
 	process, err := dependencies.Spawn(ctx, Command{
-		Path: claudePath, Args: append([]string(nil), parsed.ClaudeArgs...), Env: claudeEnvironment,
+		Path: claudePath, Args: claudeArgs, Env: claudeEnvironment,
 		Stdin: dependencies.Stdin, Stdout: dependencies.Stdout, Stderr: dependencies.Stderr,
 	})
 	if err != nil {
@@ -330,6 +334,43 @@ func normalizeDependencies(dependencies Dependencies) (Dependencies, error) {
 		dependencies.Stderr = os.Stderr
 	}
 	return dependencies, nil
+}
+
+// autoModeOffSettings removes auto mode from the session, from the start mode
+// and from the shift+tab cycle, and leaves any other configured default mode.
+const autoModeOffSettings = `{"permissions":{"disableAutoMode":"disable"}}`
+
+// withAutoModeOff turns Claude Code's auto permission mode off unless the
+// user chose a permission mode. Auto mode's safety checks run on Anthropic's
+// servers (the safeguards request field and safeguard_results response field)
+// or fall back to Claude-model classifier requests; a GPT backend can honestly
+// provide neither, and Claude Code blocks the first checked action with a
+// gateway-billing dialog. Starting without auto mode keeps every action on
+// Claude Code's own permission rules instead of an unchecked mode.
+//
+// A second --settings replaces the first, so when the user passes their own
+// settings the launcher asks for the default mode instead of overriding them.
+func withAutoModeOff(claudeArgs []string) ([]string, string) {
+	userSettings := false
+	for _, argument := range claudeArgs {
+		if argument == "--" {
+			break
+		}
+		name, _, _ := strings.Cut(argument, "=")
+		switch name {
+		case "--permission-mode", "--dangerously-skip-permissions":
+			return append([]string(nil), claudeArgs...), ""
+		case "--settings":
+			userSettings = true
+		}
+	}
+	injected := []string{"--settings", autoModeOffSettings}
+	notice := "clodex: auto mode is off: its safety checks need a Claude model. Pass -- --permission-mode auto to use it anyway."
+	if userSettings {
+		injected = []string{"--permission-mode", "default"}
+		notice = "clodex: starting in the default permission mode: auto mode's safety checks need a Claude model. Pass -- --permission-mode <mode> to choose."
+	}
+	return append(injected, claudeArgs...), notice
 }
 
 func replaceEnvironment(environment []string, overrides map[string]string) []string {

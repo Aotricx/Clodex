@@ -127,7 +127,9 @@ clodex claude
 clodex claude --model gpt-6.3-astra:high:fast -- --print "Explain this repository"
 ```
 
-Everything after `--` is passed straight through to `claude`.
+Everything after `--` is passed straight through to `claude`, with one addition:
+
+**Auto mode starts off.** Claude Code's auto permission mode needs a Claude model for its safety checks. They run either on Anthropic's servers (the `safeguards` request field and the `safeguard_results` it returns) or as separate classifier requests to a Claude model. A GPT backend can do neither, so Claude Code would stop at the first checked action with a "this session isn't eligible" dialog. Unless you choose a mode yourself, `clodex claude` passes `--settings '{"permissions":{"disableAutoMode":"disable"}}'` and prints one line saying so. Every other permission setting you have, such as `defaultMode: acceptEdits`, still applies, and actions go through Claude Code's normal permission prompts. If you pass your own `--settings`, Clodex passes `--permission-mode default` instead, because a second `--settings` would replace yours. To pick a mode, pass it after `--`, for example `clodex claude -- --permission-mode acceptEdits`. `--permission-mode auto` still works, but you get the dialog and Claude Code's own fallback classifier.
 
 ### 4. Or run the proxy standalone
 
@@ -250,6 +252,7 @@ A couple of API details:
 | `find claude executable: ...` | `claude` isn't on your `PATH`. | Install Claude Code or fix your `PATH`. |
 | `claude exited: exit status N` | Claude Code itself exited non-zero (`clodex claude` mirrors its exit code). | Check Claude Code's own error output above that line. |
 | `POST /v1/messages` returns `invalid_request_error` (e.g. `messages[1].role must be...`) | The incoming request body doesn't match the expected Messages schema. | The error points to the exact JSON path (`messages[N].field`); fix that field. |
+| `[claude-code:unrecognized_model] {"model":"gpt-...` on stderr in `--print` runs | Claude Code prints this for any model ID it doesn't know. It is a diagnostic on stderr only, and stdout and the session are unaffected. Hiding it would mean giving Claude Code a Claude model ID, which would be false. | Ignore it, or redirect stderr (`2>/dev/null`). |
 | Missing model/effort, or list looks stale | Live catalog discovery failed and Clodex silently fell back to its cached copy or the compiled offline list. | Inspect `catalog.source` via `curl -s http://127.0.0.1:8484/status` (`"live"` vs. a fallback). |
 
 ## Limitations

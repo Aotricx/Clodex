@@ -228,7 +228,7 @@ func TestRunReusesHealthyProxyAndBuildsClaudeEnvironment(t *testing.T) {
 		t.Fatalf("spawned %d commands, want Claude only", len(commands))
 	}
 	command := commands[0]
-	if command.Path != "/test/claude" || !reflect.DeepEqual(command.Args, []string{"-p", "task with spaces"}) {
+	if command.Path != "/test/claude" || !reflect.DeepEqual(command.Args, []string{"--settings", autoModeOffSettings, "-p", "task with spaces"}) {
 		t.Fatalf("Claude command = %#v", command)
 	}
 	assertEnv(t, command.Env, map[string]string{
@@ -383,7 +383,7 @@ func TestRunSpawnsCurrentExecutableAndWaitsForReadiness(t *testing.T) {
 	if commands[0].Path != "/test/clodex" || !reflect.DeepEqual(commands[0].Args, []string{"serve", "--port", "9753"}) {
 		t.Fatalf("proxy command = %#v", commands[0])
 	}
-	if commands[1].Path != "/test/claude" || !reflect.DeepEqual(commands[1].Args, []string{"--print"}) {
+	if commands[1].Path != "/test/claude" || !reflect.DeepEqual(commands[1].Args, []string{"--settings", autoModeOffSettings, "--print"}) {
 		t.Fatalf("Claude command = %#v", commands[1])
 	}
 	if !commands[0].DetachProcessGroup {
@@ -616,11 +616,16 @@ func TestRunPreservesClaudeWaitError(t *testing.T) {
 	}
 }
 
-func TestRunPreservesSubprocessExitCode(t *testing.T) {
+// TestMain lets the exit-code helper leave before the test binary parses the
+// Claude flags the launcher adds.
+func TestMain(m *testing.M) {
 	if os.Getenv("CLODEX_LAUNCHER_EXIT_HELPER") == "1" {
 		os.Exit(17)
 	}
+	os.Exit(m.Run())
+}
 
+func TestRunPreservesSubprocessExitCode(t *testing.T) {
 	options := testOptions(8484)
 	options.Dependencies = testDependencies()
 	options.Dependencies.Probe = func(context.Context, string) (Health, error) { return healthy(), nil }
@@ -790,7 +795,7 @@ func TestRunSubprocessPassThroughAndSpawnedHealth(t *testing.T) {
 	if err := json.Unmarshal(data, &capture); err != nil {
 		t.Fatalf("decode Claude capture: %v", err)
 	}
-	if !reflect.DeepEqual(capture.Args, []string{"-p", "task with spaces"}) {
+	if !reflect.DeepEqual(capture.Args, []string{"--settings", autoModeOffSettings, "-p", "task with spaces"}) {
 		t.Fatalf("Claude args = %#v", capture.Args)
 	}
 	if capture.Env["KEEP"] != "subprocess" || capture.Env["ANTHROPIC_MODEL"] != "gpt-main:xhigh[1m]" ||
@@ -998,4 +1003,59 @@ func environmentValue(environment []string, target string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func TestWithAutoModeOff(t *testing.T) {
+	t.Parallel()
+
+	const offNotice = "clodex: auto mode is off: its safety checks need a Claude model. Pass -- --permission-mode auto to use it anyway."
+	const defaultNotice = "clodex: starting in the default permission mode: auto mode's safety checks need a Claude model. Pass -- --permission-mode <mode> to choose."
+	tests := []struct {
+		name       string
+		args, want []string
+		notice     string
+	}{
+		{"no args", nil, []string{"--settings", autoModeOffSettings}, offNotice},
+		{"prompt only", []string{"-p", "hi"}, []string{"--settings", autoModeOffSettings, "-p", "hi"}, offNotice},
+		{"explicit auto", []string{"--permission-mode", "auto"}, []string{"--permission-mode", "auto"}, ""},
+		{"explicit equals form", []string{"--permission-mode=plan", "-p", "x"}, []string{"--permission-mode=plan", "-p", "x"}, ""},
+		{"bypass", []string{"--dangerously-skip-permissions"}, []string{"--dangerously-skip-permissions"}, ""},
+		{"user settings", []string{"--settings", "s.json", "-p", "x"}, []string{"--permission-mode", "default", "--settings", "s.json", "-p", "x"}, defaultNotice},
+		{"user settings equals form", []string{"--settings={}"}, []string{"--permission-mode", "default", "--settings={}"}, defaultNotice},
+		{"flag after end of options is a prompt", []string{"-p", "--", "--permission-mode"}, []string{"--settings", autoModeOffSettings, "-p", "--", "--permission-mode"}, offNotice},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, notice := withAutoModeOff(tc.args)
+			if !reflect.DeepEqual(got, tc.want) || notice != tc.notice {
+				t.Fatalf("withAutoModeOff(%q) = %q, %q; want %q, %q", tc.args, got, notice, tc.want, tc.notice)
+			}
+		})
+	}
+}
+
+func TestRunPrintsAutoModeNoticeOnStderr(t *testing.T) {
+	t.Parallel()
+
+	var stderr strings.Builder
+	var args []string
+	options := testOptions(8484)
+	options.Dependencies = testDependencies()
+	options.Dependencies.Stderr = &stderr
+	options.Dependencies.Probe = func(context.Context, string) (Health, error) { return healthy(), nil }
+	options.Dependencies.Spawn = func(_ context.Context, command Command) (Process, error) {
+		args = command.Args
+		process := newProcessStub()
+		process.complete(nil)
+		return process, nil
+	}
+	if err := Run(context.Background(), nil, options); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if !reflect.DeepEqual(args, []string{"--settings", autoModeOffSettings}) {
+		t.Fatalf("Claude args = %q", args)
+	}
+	if lines := strings.Count(stderr.String(), "\n"); lines != 1 || !strings.HasPrefix(stderr.String(), "clodex: auto mode is off") {
+		t.Fatalf("stderr = %q, want one auto-mode line", stderr.String())
+	}
 }
