@@ -4,176 +4,174 @@
   <img src="docs/assets/blue-claude.png" alt="Blue Claude logo" width="240">
 </p>
 
-Clodex lets you run **GPT/Codex models inside Claude Code** — same terminal harness, same tool
-use, same agentic loop, different model underneath. It's a local proxy: Claude Code speaks the
-Anthropic Messages API on one side, the ChatGPT Codex backend
-(`https://chatgpt.com/backend-api/codex`) speaks its own Responses-style protocol on the other, and
-Clodex translates faithfully between them, advertising Codex CLI `0.177.3` for model discovery
-and requests, and authenticating with your ChatGPT subscription OAuth credentials in the Codex CLI's shared
-`~/.codex/auth.json`. No OpenAI API-key path, no second provider, one backend. One static Go
-binary, no runtime dependencies.
+Clodex lets you run OpenAI's GPT/Codex models inside **Claude Code** using your existing ChatGPT subscription. You keep Claude Code's terminal UI, tool use, and agent loop, while a GPT model does the thinking on the other side.
 
-Anthropic-to-Codex translation, streaming, and failure-handling behavior was adapted from
-[raine/claude-code-proxy](https://github.com/raine/claude-code-proxy) (MIT, © Raine Virta).
+It's a single static Go binary with no runtime dependencies, no OpenAI API keys, and no multi-provider router bolted on. Just one local proxy that translates cleanly between Claude Code and ChatGPT's Codex backend.
 
-**Contents:** [Why Clodex](#why-clodex-over-other-solutions) · [Before you use this](#before-you-use-this) ·
-[How it works](#how-it-works) · [Quick start](#quick-start) · [Commands](#commands) ·
-[Models](#models) · [Configuration](#configuration) · [Endpoints](#endpoints) ·
-[Troubleshooting](#troubleshooting) · [Limitations](#limitations) · [Security](#security)
+Anthropic-to-Codex translation, streaming, and failure handling were adapted from [raine/claude-code-proxy](https://github.com/raine/claude-code-proxy) (MIT, © Raine Virta).
 
-## Why Clodex over other solutions?
+**Jump to:** [Let your AI set it up](#just-point-your-ai-agent-at-this) · [How it works](#how-it-works) · [Why Clodex](#why-clodex-instead-of-another-proxy) · [Before you use it](#before-you-use-it) · [Manual setup](#manual-setup) · [Commands](#commands) · [Models](#models) · [Configuration](#configuration) · [Endpoints](#endpoints) · [Troubleshooting](#troubleshooting) · [Limitations](#limitations) · [Security](#security)
 
-Most Claude Code proxies are multi-provider: one binary that claims to route to OpenAI, Gemini,
-DeepSeek, local models, and everything else. Breadth like that has a cost. Each backend gets a
-thin adapter, edge cases get handled for whichever provider the author uses most, and the rest
-"mostly works" — tool calls that drop arguments mid-stream, usage counts that are guesses, cache
-and context windows that are wrong, errors that get swallowed into a generic 500. You find out
-which parts are broken by hitting them in the middle of a real session.
+## Just point your AI agent at this
 
-Clodex does one thing: run Codex models inside Claude Code, correctly. One backend, one protocol
-(the pinned Codex CLI wire format), one auth path. Every Claude Code behavior that matters —
-streaming, tool-call and tool-result round-trips, thinking/reasoning, stop sequences,
-auto-compaction sizing, real token usage, real rate-limit and error propagation — is translated
-end to end and checked against the real backend, not approximated. When Claude Code does
-something, the Codex model sees it; when the backend answers, Claude Code gets the exact
-Anthropic-shaped equivalent, on both the streaming and buffered paths.
+If you're here to run GPT inside Claude Code, you almost certainly already have a coding agent open. Don't bother downloading binaries, checking SHA-256 hashes, and editing your `PATH` by hand.
 
-The trade-off is deliberate. Clodex is not a jack of all trades — it will never add a second
-provider, an API-key mode, or a model it can't fully verify. It is meant to be the one adapter you
-don't have to think about. If you want many models with rough edges, another proxy will serve you
-better; if you want Codex in Claude Code to behave like it belongs there, this is the tool.
+Paste this into Claude Code, Codex, Cursor, or whatever agent you use:
 
-See [`docs/EVIDENCE.md`](docs/EVIDENCE.md) for what has been demonstrated end to end, and
-[Limitations](#limitations) for what has not.
+```text
+Set up Clodex for me from https://github.com/Aotricx/Clodex.
 
-## Before you use this
+1. Check my OS/architecture and confirm `claude` is on my PATH.
+2. Download the matching binary and .sha256 file from the latest GitHub release
+   (https://github.com/Aotricx/Clodex/releases/latest), verify the checksum,
+   make it executable, and install it on my PATH as `clodex`
+   (or build from source with Go 1.26+ if needed).
+3. Run `clodex version` and `clodex auth status`.
+4. If I'm not already authenticated (no ~/.codex/auth.json), stop and tell me
+   to run `clodex auth login` (or `clodex auth device` if I'm on a headless box)
+   so I can sign into ChatGPT myself.
+5. Once auth is working, confirm everything is ready and give me the command
+   to launch Claude Code through Clodex.
+```
 
-**Not affiliated.** Clodex is not affiliated with or endorsed by OpenAI or Anthropic. "Claude",
-"Claude Code", "ChatGPT", and "Codex" are their respective owners' marks.
+The agent can handle everything except clicking "Sign in" in your browser. Even better: if you're already logged into OpenAI's Codex CLI, Clodex reuses `~/.codex/auth.json` automatically, so you won't have to log in again.
 
-**Your ChatGPT account carries the risk.** Clodex drives the Codex backend from a client other than
-the Codex CLI those credentials were issued for, identifying itself with the Codex CLI's public
-OAuth client id and pinned protocol headers. Whatever follows from that — rate limiting, request
-rejection, or action against the account — lands on your ChatGPT account. OpenAI's terms, not this
-project, govern what is permitted.
-
-**Treat the proxy as trusted-local only.** It accepts loopback hostnames and checks the browser
-origin of writes. Any local process with access to the port can still use your subscription and
-read rate-limit state. See [Security](#security).
+If you'd rather do it by hand, jump to [Manual setup](#manual-setup).
 
 ## How it works
 
+Think of Clodex like a **live interpreter on a phone call** between two people who don't speak the same language.
+
+On one end of the call is **Claude Code**, which only speaks Anthropic's Messages API. On the other end is **ChatGPT's Codex backend** (`https://chatgpt.com/backend-api/codex`), which speaks OpenAI's Responses-style protocol and expects ChatGPT OAuth credentials (plus Codex CLI `0.177.3` headers).
+
+Clodex sits in the middle on your laptop at `127.0.0.1:8484`:
+
+```text
+Claude Code --(Anthropic HTTP/SSE)--> Clodex --(Codex Responses HTTP/SSE)--> ChatGPT Codex backend
+            <--(ordered reducer)-----        <--(real usage & errors)-------
 ```
-Claude Code --Anthropic HTTP/SSE--> Clodex --Responses HTTP/SSE--> ChatGPT Codex backend
-            <--ordered reducer-----        <--real usage/errors----
-```
 
-Claude Code talks to Clodex exactly as it would talk to `api.anthropic.com` — same request/response
-shape, same SSE event stream. Clodex decodes that request, translates it into the Codex backend's
-wire format (full conversation history each turn; the backend is stateless, `store:false`), and
-replays the exact HTTP/SSE protocol the pinned Codex CLI would send, using your ChatGPT OAuth
-credentials. Whatever comes back — text, tool calls, reasoning, streamed deltas, real usage counts,
-real errors — gets folded back into Anthropic's wire shape by one ordered reducer shared by both the
-streaming and buffered paths, so a client sees the same content either way.
+1. Claude Code sends a request to `http://127.0.0.1:8484` thinking it's talking to `api.anthropic.com`.
+2. Clodex unpacks that request (full conversation history, system prompt, tools, reasoning settings) and translates it into the exact stateless wire format (`store: false`) the pinned Codex CLI sends, authenticated with your `~/.codex/auth.json`.
+3. As ChatGPT streams back text, tool calls, reasoning, token counts, or errors, Clodex translates every piece back into Anthropic's event format on the fly.
 
-`clodex claude` (the launcher) automates the tedious part of that: it checks whether a Clodex proxy
-is already listening on `127.0.0.1:8484` and answering as *Clodex* — not just any process holding
-that port — reuses it if so, otherwise starts one; then it launches `claude` with `ANTHROPIC_BASE_URL`
-pointed at it, a model id Claude Code's picker will accept, and its auto-compaction window set from
-the resolved model's real context size. `clodex serve` is the same proxy without any of that —
-useful when you'd rather manage the Claude Code side yourself (see step 4 below).
+Claude Code thinks it's talking to Anthropic. ChatGPT thinks it's talking to the Codex CLI. Neither side has to know the other exists.
 
-## Quick start
+A sloppy interpreter paraphrases and drops details. Clodex runs both streaming and non-streaming responses through the same ordered reducer so tool arguments, stop sequences, token usage, and upstream errors come through accurately instead of turning into dropped fields or vague `500`s.
 
-You need Claude Code installed with `claude` on your `PATH`, an active ChatGPT subscription with
-Codex access, and credentials at `~/.codex/auth.json` — step 2 creates them if you have none.
+### `clodex claude` vs. `clodex serve`
 
-**1. Install.** Each [release](https://github.com/Aotricx/Clodex/releases/latest) publishes six
-static binaries, each with a `.sha256` beside it: `clodex-darwin-amd64`, `clodex-darwin-arm64`,
-`clodex-linux-amd64`, `clodex-linux-arm64`, `clodex-windows-amd64.exe`,
-`clodex-windows-arm64.exe`. Download the pair for your platform, then:
+- **`clodex claude`** is the one-command launcher. It checks whether Clodex is already listening on `127.0.0.1:8484` (verifying it's actually Clodex, not some other app on that port), starts it if not, points `ANTHROPIC_BASE_URL` at it, picks a model ID Claude Code accepts, sets auto-compaction to match the model's real context window, and starts `claude`.
+- **`clodex serve`** runs just the proxy in the foreground if you want to manage Claude Code (or point another Anthropic-compatible client at it) yourself.
+
+## Why Clodex instead of another proxy?
+
+Most Claude Code proxies try to support everything at once: OpenAI, Gemini, DeepSeek, local Ollama models, and whatever else came out last week. That breadth has a predictable downside. Whichever backend the author uses daily works okay, and the rest "mostly work" until you're halfway through a real session and hit dropped tool arguments, guessed token counts, wrong compaction windows, or real rate-limit errors swallowed into a generic 500.
+
+Clodex only does one pairing: ChatGPT Codex models inside Claude Code, using your ChatGPT subscription OAuth login. One backend, one wire format, one auth flow. Because the scope is small, the annoying parts actually get handled properly: streaming, tool-call and tool-result round-trips, reasoning effort, stop sequences, auto-compaction sizing, real usage counts, and real upstream errors.
+
+That trade-off is on purpose. Clodex won't add API-key mode, a second provider, or unverified models. If you want a Swiss Army knife for ten providers, another proxy is a better fit. If you want Codex models in Claude Code to feel native instead of fragile, use this.
+
+See [`docs/EVIDENCE.md`](docs/EVIDENCE.md) for what has been verified end to end against the live backend, and [Limitations](#limitations) for the known edges.
+
+## Before you use it
+
+- **Not affiliated.** Clodex is not affiliated with or endorsed by OpenAI or Anthropic. "Claude", "Claude Code", "ChatGPT", and "Codex" belong to their respective owners.
+- **Your ChatGPT account carries the risk.** Clodex talks to the Codex backend from outside the official Codex CLI while using your ChatGPT OAuth credentials and the Codex CLI's public OAuth client ID and protocol headers. If OpenAI rate-limits, rejects requests, or takes action on accounts doing that, it lands on your account. OpenAI's terms govern what is permitted, not this repo.
+- **Local machine only.** Clodex binds to IPv4 loopback (`127.0.0.1`), checks `Host` headers, and blocks cross-origin browser writes, but there's no auth on the local port. Any process on your machine can hit it and spend your subscription or inspect rate-limit state. See [Security](#security).
+
+## Manual setup
+
+You'll need Claude Code installed (`claude` on your `PATH`), an active ChatGPT subscription with Codex access, and credentials in `~/.codex/auth.json` (step 2 creates them if you don't already have them).
+
+### 1. Install
+
+Each [GitHub release](https://github.com/Aotricx/Clodex/releases/latest) includes six static binaries and matching `.sha256` checksum files:
+
+- `clodex-darwin-arm64`, `clodex-darwin-amd64`
+- `clodex-linux-arm64`, `clodex-linux-amd64`
+- `clodex-windows-arm64.exe`, `clodex-windows-amd64.exe`
+
+Download the pair for your machine, verify it, and put it on your `PATH`:
 
 ```sh
-shasum -a 256 -c clodex-darwin-arm64.sha256   # or: sha256sum --check
+shasum -a 256 -c clodex-darwin-arm64.sha256   # Linux: sha256sum --check
 chmod +x clodex-darwin-arm64
 mv clodex-darwin-arm64 /usr/local/bin/clodex
 ```
 
-From a clone, build it yourself instead — the only path that needs Go (1.26+). `clodex version` then
-reports `dev`, because the release tag is stamped in at release build time:
+Or build from source (the only path that needs Go 1.26+; `clodex version` will print `dev` since release tags are stamped at release time):
 
 ```sh
 go build -o clodex ./cmd/clodex
 ```
 
-**Upgrading a running proxy.** Restart any older `clodex serve` instance before
-launching Claude Code, or set `CLODEX_PORT` to a free port. The launcher checks
-that a running proxy uses the same auth file path. Use separate ports for
-different `CODEX_HOME` profiles.
+**Upgrading while a proxy is running:** stop and restart any older `clodex serve` process before launching Claude Code, or set `CLODEX_PORT` to a different port. The launcher checks that an existing proxy uses the same auth file path, so use separate ports if you juggle multiple `CODEX_HOME` profiles.
 
-**2. Authenticate first.** If `~/.codex/auth.json` is missing, `clodex claude` fails. An existing
-Codex CLI login is reused as-is; otherwise create one with either flow below, which writes the
-shared Codex-compatible file atomically at mode `0600`, so the Codex CLI keeps using it too:
+### 2. Sign in
+
+`clodex claude` expects `~/.codex/auth.json` to exist. If you're already signed into the Codex CLI, you can skip this step. Otherwise, run one of:
 
 ```sh
-clodex auth login    # browser PKCE
-clodex auth device   # headless device code, for machines with no browser
-clodex auth status   # source, masked account, plan, token expiry
+clodex auth login    # browser PKCE login
+clodex auth device   # headless device code (good for SSH / servers)
+clodex auth status   # check credential source, masked account, plan, expiry
 ```
 
-**3. Launch Claude Code through Clodex** (see [How it works](#how-it-works) for what this does).
-Everything after `--` reaches `claude` untouched.
+Both login flows write `~/.codex/auth.json` atomically with `0600` permissions in the standard Codex format, so the Codex CLI keeps working with it too.
+
+### 3. Launch Claude Code
 
 ```sh
 clodex claude
 clodex claude --model gpt-6.3-astra:high:fast -- --print "Explain this repository"
 ```
 
-**4. Or run the proxy standalone** and point an existing Claude Code at it. `clodex serve` runs in
-the foreground, so use a second shell:
+Everything after `--` is passed straight through to `claude`.
+
+### 4. Or run the proxy standalone
+
+`clodex serve` runs in the foreground, so start it in one terminal:
 
 ```sh
 clodex serve --port 8484
 ```
 
+Then point Claude Code at it from another:
+
 ```sh
 export ANTHROPIC_BASE_URL=http://127.0.0.1:8484
-export ANTHROPIC_AUTH_TOKEN=clodex-loopback-dummy   # must be set; not a secret, see Security
+export ANTHROPIC_AUTH_TOKEN=clodex-loopback-dummy   # required by Claude Code, not a secret
 claude
 ```
 
 ## Commands
 
-| Command | Purpose |
+| Command | What it does |
 | --- | --- |
-| `clodex serve [--port N] [--debug-wire]` | Run the proxy in the foreground on IPv4 loopback. `--port` overrides `CLODEX_PORT`; `--debug-wire` records **all** request/response pairs, not just failures |
-| `clodex auth login` | Browser PKCE login; writes a Codex-compatible `~/.codex/auth.json` |
-| `clodex auth device` | Headless device-code login, for machines without a browser |
-| `clodex auth status` | Report credential source, masked account, plan, and expiry |
-| `clodex claude [--model M] [--small-fast-model M] [-- <claude args>]` | Reuse or start the proxy, then launch Claude Code against it. `--model` sets the main model (`slug[:effort][:fast]`), `--small-fast-model` the model Claude Code uses for cheap background calls; everything after `--` goes to `claude` untouched |
+| `clodex serve [--port N] [--debug-wire]` | Run the proxy in the foreground on `127.0.0.1`. `--port` overrides `CLODEX_PORT`; `--debug-wire` dumps every request/response pair, not just failures |
+| `clodex auth login` | Browser PKCE sign-in; writes a Codex-compatible `~/.codex/auth.json` |
+| `clodex auth device` | Headless device-code sign-in for machines without a browser |
+| `clodex auth status` | Print credential source, masked account, plan, and token expiry |
+| `clodex auth logout` | Remove stored credentials |
+| `clodex claude [--model M] [--small-fast-model M] [-- <claude args>]` | Reuse or start the proxy, then launch Claude Code against it. `--model` sets the main model (`slug[:effort][:fast]`); `--small-fast-model` sets the model for Claude Code's cheap background calls; everything after `--` goes to `claude` untouched |
 | `clodex version` | Print the build version |
-| `clodex licenses` | Print the third-party attributions embedded in the binary |
+| `clodex licenses` | Print embedded third-party attributions |
 | `clodex help` | Print usage (also `--help`, `-h`) |
 
-Environment is read first; these flags override it. `--port` and `--debug-wire` exist only on
-`serve`, `--model` and `--small-fast-model` only on `claude`, which rejects any other bare argument
-before `--`. `clodex claude` reads the rest of its config, port included, from the environment
-only: to move the launcher off `8484`, set `CLODEX_PORT`.
+Environment variables are loaded first and CLI flags override them. `--port` and `--debug-wire` only exist on `serve`. `--model` and `--small-fast-model` only exist on `claude`, which rejects any other bare arguments before `--`. To run `clodex claude` on a non-default port, set `CLODEX_PORT`.
 
 ## Models
 
-Use `clodex claude --model gpt-6.3-astra` for Astra or set `CLODEX_MODEL` to
-make it your default. Model IDs take the form `slug[:effort][:fast]`. The optional
-`:fast` suffix requests priority service and must come last. It can increase usage.
+Pick a model with `clodex claude --model gpt-6.3-astra` or make it your default via `CLODEX_MODEL`.
 
-Clodex follows [Codex effort mapping](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/protocol/src/openai_models/reasoning_effort.rs).
-`ultra` uses the model's advertised delegation effort (`xhigh` for GPT-6.3 Astra),
-falling back to `max`. Clodex leaves tool orchestration to Claude Code. Astra's
-`persistent` preset maps to the Responses value `disabled`. Select it explicitly
-with `gpt-6.3-astra:persistent`. It does not change Clodex's retry limits or
-store conversation history.
+Model IDs use the format `slug[:effort][:fast]`:
+- **`:effort`** sets reasoning effort (for example `gpt-6.3-astra:high`).
+- **`:fast`** requests priority service. It must come last and can consume more usage.
 
-The live catalog determines availability. The embedded fallback contains these models.
+Clodex follows the [Codex `0.177.3` effort mapping](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/protocol/src/openai_models/reasoning_effort.rs). `ultra` maps to the model's advertised delegation effort (`xhigh` for GPT-6.3 Astra), falling back to `max`, while leaving tool orchestration to Claude Code. Astra's `persistent` preset maps to the Responses value `disabled` (`gpt-6.3-astra:persistent`) and does not change retry limits or enable server-side history storage.
+
+Actual availability comes from your account's live catalog. When offline or falling back, Clodex ships with this embedded list:
 
 | Slug | Default effort | Supported efforts | Active context |
 | --- | --- | --- | ---: |
@@ -184,127 +182,97 @@ The live catalog determines availability. The embedded fallback contains these m
 | `gpt-reserve` | `medium` | low, medium, high, xhigh, max | 272,000 |
 | `gpt-6.1-sol` | `medium` | low, medium, high, xhigh, max, ultra | 500,000 |
 | `gpt-6-astra` | `medium` | low, medium, high, xhigh, max, ultra | 272,000 |
-| `gpt-6-sol` | `medium` | low, medium, high, xhigh, max, ultra | 272,000 |
+| `gpt-6-sol` | `medium` | low, medium, high, xhigh, max, ultra | 500,000 |
 | `gpt-6-luna` | `medium` | low, medium, high, xhigh, max | 272,000 |
 | `gpt-5.6-sol` | `medium` | low, medium, high, xhigh, max, ultra | 272,000 |
 | `gpt-5.6-terra` | `medium` | low, medium, high, xhigh, max, ultra | 272,000 |
 | `gpt-5.6-luna` | `medium` | low, medium, high, xhigh, max | 272,000 |
 | `codex-auto-review` | `medium` | low, medium, high, xhigh, max | 272,000 |
 
-Each fallback model offers `:fast`. These models also advertise an 872,000-token maximum
-context window. Clodex uses the active context window in the table for Claude Code's
-auto-compaction setting.
+Every fallback model supports `:fast`. They also advertise an 872,000-token maximum context window, while Clodex uses the active context column above to configure Claude Code's auto-compaction threshold.
 
-GPT-6.2 Sol is the built-in default. If the live catalog omits a built-in model, Clodex
-selects its highest-priority visible model. An explicitly configured model must appear in
-the catalog. GPT-6.3 Astra handles more demanding work and GPT-6.1 Terra is optimized for
-visual tasks and computer use. GPT-6.3 Astra lists Codex `0.177.0` as its minimum. Discovery required `0.166.0`
-for the GPT-6.2 models and `0.159.0` for Terra. Clodex advertises `0.177.3` for discovery and
-inference. The catalog reflects Codex subscription capabilities, which can differ from the
-public API. [GPT-6 verification](docs/GPT6.md)
-
-For clients using the Messages endpoint directly, Clodex accepts an `audio` block in
-user messages or tool results on models advertising audio input. This extension
-accepts inline WAV (`audio/wav`) and MP3 (`audio/mpeg`). Replace the placeholder
-with the base64-encoded recording. Token counts are estimated from audio duration.
-
-```json
-{"type":"audio","source":{"type":"base64","media_type":"audio/wav","data":"BASE64_HERE"}}
-```
-
-Clodex also lists hidden models when present in the catalog.
-The retired `gpt-5.5` is absent from the fallback. For your account's real list, ask a running proxy:
+A few model details worth knowing:
+- **Built-in defaults:** `gpt-6.2-sol` for main turns and `gpt-6-luna:low` for small/fast calls. If your live catalog omits a built-in default, Clodex picks the highest-priority visible model instead. Explicitly configured models must exist in the catalog.
+- **Model roles:** GPT-6.3 Astra is geared toward heavier reasoning work, and GPT-6.1 Terra is tuned for visual tasks and computer use. Clodex advertises Codex CLI `0.177.3` for discovery and inference (Astra requires `0.177.0`+, GPT-6.2 required `0.166.0`+, Terra required `0.159.0`+). Subscription catalogs can differ from the public OpenAI API. See [`docs/GPT6.md`](docs/GPT6.md).
+- **See what your account actually has:** query a running proxy:
 
 ```sh
 curl -s http://127.0.0.1:8484/v1/models | jq -r '.data[].id'
 ```
 
-`clodex claude` sets `ANTHROPIC_MODEL` to a canonical GPT id plus `[1m]` (for example
-`gpt-6.2-sol[1m]`). Current Claude Code strips that marker itself. `/v1/models` still
-lists reversible `anthropic-clodex-…[1m]` twins so older pickers keep working, and the proxy
-unwraps either form back to a catalog GPT id — a shim, not an alias policy or a context expansion.
+Clodex includes hidden models when the live catalog exposes them; the retired `gpt-5.5` is not in the fallback list.
+
+- **Picker compatibility:** `clodex claude` passes `ANTHROPIC_MODEL` as a canonical GPT ID with a `[1m]` suffix (like `gpt-6.2-sol[1m]`), which current Claude Code strips automatically. `/v1/models` also lists reversible `anthropic-clodex-...[1m]` twin IDs for older pickers, and the proxy unwraps either back to the real catalog ID. That's just a picker shim, not a context expansion.
+- **Direct audio blocks:** If you call `/v1/messages` directly on a model that advertises audio input, Clodex accepts inline WAV (`audio/wav`) and MP3 (`audio/mpeg`) `audio` blocks in user messages or tool results and estimates token counts from duration:
+
+```json
+{"type":"audio","source":{"type":"base64","media_type":"audio/wav","data":"BASE64_HERE"}}
+```
 
 ## Configuration
 
-| Variable | Default | Meaning |
+| Variable | Default | What it controls |
 | --- | --- | --- |
 | `CLODEX_PORT` | `8484` | Loopback listen port |
-| `CLODEX_MODEL` | `gpt-6.2-sol` | Main model, with medium effort by default |
-| `CLODEX_SMALL_FAST_MODEL` | `gpt-6-luna:low` | Small/fast model |
-| `CLODEX_DEBUG_WIRE` | `false` | Wire dumps are failure-triggered and redacted, written under `~/.clodex/wire`; `true` (or `--debug-wire`) records **every** request/response pair |
-| `CLODEX_EMPTY_RETRIES` | `10` | Retries for an empty upstream completion |
-| `CLODEX_TRANSIENT_RETRIES` | `3` | Retries for a transient upstream failure |
-| `CLODEX_RETRY_BASE_DELAY` / `CLODEX_RETRY_MAX_DELAY` | `250ms` / `5s` | Backoff floor and ceiling |
-| `CLODEX_GLOBAL_RETRY_BUDGET` / `CLODEX_RETRY_BUDGET_WINDOW` | `100` / `1m` | Retries per window, and the window |
-| `CLODEX_CIRCUIT_FAILURES` / `CLODEX_CIRCUIT_COOLDOWN` | `8` / `30s` | Failures that open the breaker, and its cooldown |
+| `CLODEX_MODEL` | `gpt-6.2-sol` | Default main model (`medium` effort by default) |
+| `CLODEX_SMALL_FAST_MODEL` | `gpt-6-luna:low` | Default small/fast background model |
+| `CLODEX_DEBUG_WIRE` | `false` | By default, redacted wire dumps are written to `~/.clodex/wire` only on failures. Set `true` (or pass `--debug-wire`) to record every request/response pair |
+| `CLODEX_EMPTY_RETRIES` | `10` | Retries when upstream returns an empty completion |
+| `CLODEX_TRANSIENT_RETRIES` | `3` | Retries on transient upstream failures |
+| `CLODEX_RETRY_BASE_DELAY` / `CLODEX_RETRY_MAX_DELAY` | `250ms` / `5s` | Retry backoff floor and ceiling |
+| `CLODEX_GLOBAL_RETRY_BUDGET` / `CLODEX_RETRY_BUDGET_WINDOW` | `100` / `1m` | Max retries allowed per window, and window length |
+| `CLODEX_CIRCUIT_FAILURES` / `CLODEX_CIRCUIT_COOLDOWN` | `8` / `30s` | Consecutive failures before tripping the circuit breaker, and cooldown duration |
 
 ## Endpoints
 
-All on `127.0.0.1` only, none authenticated.
+All routes listen on `127.0.0.1` only and require no authentication.
 
 | Route | Purpose |
 | --- | --- |
-| `GET /healthz` | Health probe the launcher uses: status, service name, version |
-| `GET /status` | Auth summary, catalog freshness, rate limits, translation-warning and retry/breaker counters, active sessions, and a bounded ring of the last 64 calls' latency (`timing`: TTFT, total, upstream-wait, first-event, and commit-gate durations, plus attempt counts) |
-| `GET /v1/models` | Catalog-derived model list — canonical GPT ids and their carrier twins |
-| `GET /v1/models/{id}` | Metadata for one catalog model or variant |
-| `POST /v1/messages` | Anthropic Messages, streaming or buffered, through one ordered reducer |
-| `POST /v1/messages/count_tokens` | Offline exact `o200k_base` counting; no network call |
+| `GET /healthz` | Health and identity check used by `clodex claude` (status, service name, version) |
+| `GET /status` | Auth summary, catalog source/freshness, rate limits, translation warnings, retry/breaker counters, active sessions, and latency ring buffer for the last 64 calls (`timing`: TTFT, total, upstream wait, first event, commit gate, attempt counts) |
+| `GET /v1/models` | Catalog-derived model list (canonical GPT IDs plus carrier twins) |
+| `GET /v1/models/{id}` | Metadata for a single model or variant |
+| `POST /v1/messages` | Anthropic Messages endpoint (streaming or buffered, through one ordered reducer) |
+| `POST /v1/messages/count_tokens` | Exact offline `o200k_base` token counting with no network call |
 
-Clodex sets no output-token cap: the Codex backend exposes no output-token maximum and rejects an
-output-limit field, so Anthropic `max_tokens` is accepted and warning-accounted rather than turned
-into an invented cap. An upstream output-token limit maps to `stop_reason: max_tokens`, and a
-content filter maps to `stop_reason: refusal`.
-
-Messages accept `output_config.format` with a JSON schema, strict function tools, and
-`output_config.effort`. Schemas must use the Codex-supported subset of JSON Schema. An effort
-suffix in a model ID takes precedence over the request's output effort.
+A couple of API details:
+- **No artificial output cap:** the Codex backend doesn't expose an output-token cap and rejects an output-limit field, so Clodex accepts Anthropic's `max_tokens` (logging a translation warning) instead of making up a number. Upstream output limits map to `stop_reason: max_tokens`, and content filters map to `stop_reason: refusal`.
+- **Structured outputs & effort:** `/v1/messages` supports `output_config.format` with a Codex-compatible JSON Schema, strict function tools, and `output_config.effort`. An explicit effort suffix on the model ID overrides `output_config.effort`.
 
 ## Troubleshooting
 
-| Symptom | What's happening | Fix |
+| Problem | Why it happens | Fix |
 | --- | --- | --- |
-| `clodex claude` fails with `clodex claude requires credentials in …/auth.json; run clodex auth login or clodex auth device first` (wrapped with `open …/auth.json: no such file or directory`) | `clodex claude` requires real credentials before it will launch anything — unlike `clodex serve` alone, which starts fine with no auth and only fails once a request actually needs it. Auth commands honor `CODEX_HOME` the same way `serve` does | `clodex auth login` or `clodex auth device` first |
-| `foreign listener on Clodex port at http://127.0.0.1:8484: ...` | Something else is already listening on that port and it isn't Clodex (it fails the `/healthz` identity check). Clodex refuses to reuse it and won't kill it | Free the port, or point Clodex elsewhere with `CLODEX_PORT` (`clodex claude` has no `--port` flag; `clodex serve` accepts `--port`) |
-| `run Claude Code: proxy did not become healthy within <timeout>` or `...proxy exited before becoming healthy` | Clodex tried to spawn its own proxy and it never came up (or came up and died) | Run `clodex serve --port <N>` standalone in a second shell and read what it prints on startup — usually a config or auth problem |
-| `run Claude Code: find claude executable: ...` | Claude Code isn't on `PATH` | Install Claude Code, or fix `PATH` |
-| `run Claude Code: claude exited: exit status N` | Claude Code itself exited non-zero — `clodex claude`'s own exit code mirrors it | Not a Clodex failure; look at Claude Code's own stderr above this line |
-| `POST /v1/messages` returns `invalid_request_error` with a message like `messages[1].role must be user, assistant, or system` | The request body itself is malformed for the shape Clodex/Claude Code expects | The message always names the exact JSON path (`messages[N].field`) — fix that field |
-| Model list looks stale, or a model/effort you expect is missing | Discovery hits the live catalog over the network; if that fails, Clodex falls back to a cached copy and finally to the compiled offline list below — silently, with no error | Check `catalog.source` in `curl -s http://127.0.0.1:<port>/status` (`"live"` vs a fallback) |
+| `clodex claude requires credentials in .../auth.json; run clodex auth login or clodex auth device first` | `clodex claude` refuses to launch without credentials (unlike `clodex serve`, which starts up and fails on the first request). Both respect `CODEX_HOME`. | Run `clodex auth login` or `clodex auth device`. |
+| `foreign listener on Clodex port at http://127.0.0.1:8484` | Something else is already on that port and failed the `/healthz` identity check. Clodex won't reuse or kill it. | Stop whatever is using port 8484, or set `CLODEX_PORT` to a free port (`serve` also accepts `--port`). |
+| `proxy did not become healthy within <timeout>` or `proxy exited before becoming healthy` | The background proxy `clodex claude` tried to spawn never came up or crashed on boot. | Run `clodex serve --port <N>` directly in a terminal to see the startup error. |
+| `find claude executable: ...` | `claude` isn't on your `PATH`. | Install Claude Code or fix your `PATH`. |
+| `claude exited: exit status N` | Claude Code itself exited non-zero (`clodex claude` mirrors its exit code). | Check Claude Code's own error output above that line. |
+| `POST /v1/messages` returns `invalid_request_error` (e.g. `messages[1].role must be...`) | The incoming request body doesn't match the expected Messages schema. | The error points to the exact JSON path (`messages[N].field`); fix that field. |
+| Missing model/effort, or list looks stale | Live catalog discovery failed and Clodex silently fell back to its cached copy or the compiled offline list. | Inspect `catalog.source` via `curl -s http://127.0.0.1:8484/status` (`"live"` vs. a fallback). |
 
 ## Limitations
 
-Behavior you can observe. [`docs/EVIDENCE.md`](docs/EVIDENCE.md) is the full engineering ledger.
+Things you can actually notice in day-to-day use. For the full verification ledger, see [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
 
-- **Requests with stop sequences stream blocks in content order.** A later interleaved block waits
-  for earlier blocks to close so a stop match can discard it fully in both response modes.
-- **`message_start` reports zero usage** — Codex supplies authoritative usage only at the terminal event.
-- **A reasoning-only opening can look like a hang.** Clodex delays initial downstream bytes until
-  semantic output, so a terminal-only retry can still return an honest 503; that gap carries no pings.
-- **Image URLs are counted as URL text**, because offline counting cannot inspect remote dimensions.
-  Decodable inline images use Codex's 32-pixel patch geometry.
-- **Parallel tool calls force a request off Responses Lite.** The backend rejects the Lite path
-  unless `parallel_tool_calls` is `false` (`X-OpenAI-Internal-Codex-Responses-Lite requires
-  \`parallel_tool_calls\` to be false`), so a request that offers tools and has not set
-  `disable_parallel_tool_use` is sent over the full Responses protocol instead, which preserves
-  parallel tool calls on every model. Requests with no tools, or with parallel tool use disabled,
-  still use Lite. Clodex enables the capability but does not override the model's choice — a model
-  may still answer with sequential tool turns.
+- **Stop sequences delay interleaved blocks.** When stop sequences are set, later interleaved blocks wait for earlier ones to close so a stop match cleanly discards them in both streaming and buffered modes.
+- **`message_start` reports zero usage.** Codex only gives authoritative token usage at the end of a turn.
+- **Long reasoning-only starts can look quiet.** Clodex holds back the first downstream bytes until semantic output arrives so a failed retry can still return an honest `503`. No keepalive pings are sent during that wait.
+- **Remote image URLs count as plain URL text.** Offline token counting doesn't fetch remote images to measure dimensions. Inline base64 images are measured using Codex's 32-pixel patch geometry.
+- **Parallel tool calls bypass Responses Lite.** The Codex backend rejects Responses Lite unless `parallel_tool_calls` is `false`. Any request that includes tools without `disable_parallel_tool_use` automatically uses the full Responses protocol so parallel tool calls work on every model. Requests with no tools (or with parallel tool use disabled) still use Lite. Clodex allows parallel calls, though the model itself still decides whether to issue them in parallel or one at a time.
 
 ## Security
 
-Clodex binds to IPv4 loopback, accepts `Host` values for `127.0.0.1` and `localhost`, and blocks
-cross-origin browser writes. The proxy trusts local processes on that port.
-`ANTHROPIC_AUTH_TOKEN=clodex-loopback-dummy` is a public constant used to configure Claude Code.
-Keep the port local to your machine. Wire dumps redact recognizable credentials and account
-identifiers, but can contain conversation text, tool data, and model output. Keep them private.
+Clodex binds only to IPv4 loopback (`127.0.0.1`), only accepts `Host` headers for `127.0.0.1` and `localhost`, and blocks cross-origin browser writes. Local processes on the same machine are trusted and can reach the port without a secret (`ANTHROPIC_AUTH_TOKEN=clodex-loopback-dummy` is just a placeholder so Claude Code is happy). Don't tunnel or expose the port off your machine.
+
+Wire dumps under `~/.clodex/wire` redact recognizable tokens and account IDs, but they still contain your prompts, tool data, and model replies. Treat that directory as private.
 
 ## Credits and license
 
-- [raine/claude-code-proxy](https://github.com/raine/claude-code-proxy) (MIT, © Raine Virta) —
-  Anthropic-to-Codex translation, streaming, and failure-handling behavior was adapted from it.
-- [OpenAI Codex CLI](https://github.com/openai/codex) `rust-v0.144.6` (Apache-2.0) — the
-  token-estimate rules adapt its structural, encrypted-payload, and image estimation behavior.
+- [raine/claude-code-proxy](https://github.com/raine/claude-code-proxy) (MIT, © Raine Virta): source of the adapted Anthropic-to-Codex translation, streaming, and failure-handling behavior.
+- [OpenAI Codex CLI](https://github.com/openai/codex) `rust-v0.144.6` (Apache-2.0): source of the adapted structural, encrypted-payload, and image token-estimation rules.
 
-Full terms are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md); the same attributions ship in
-the binary and print with `clodex licenses`. Clodex itself is MIT — © 2026 Kunaii, [`LICENSE`](LICENSE).
+Full third-party notices live in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and are also compiled into the binary (`clodex licenses`).
+
+Clodex is licensed under the MIT License (© 2026 Kunaii). See [`LICENSE`](LICENSE).
