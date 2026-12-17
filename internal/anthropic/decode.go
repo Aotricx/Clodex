@@ -595,8 +595,12 @@ func decodeThinkingConfig(raw json.RawMessage) (*ThinkingConfig, error) {
 		}
 	}
 	if displayRaw, present := object["display"]; present {
-		if err := json.Unmarshal(displayRaw, &thinking.Display); err != nil || thinking.Display != "summarized" && thinking.Display != "omitted" {
-			return nil, invalidRequest("thinking.display must be summarized or omitted")
+		// display only chooses how thinking is rendered, and Claude Code adds
+		// new values behind betas (2.1.350 sends "updates"). Refusing an
+		// unknown value makes Claude Code turn optional betas off for the
+		// session, so any string is accepted here and translation warns.
+		if err := json.Unmarshal(displayRaw, &thinking.Display); err != nil || thinking.Display == "" {
+			return nil, invalidRequest("thinking.display must be a non-empty string")
 		}
 	}
 	return thinking, nil

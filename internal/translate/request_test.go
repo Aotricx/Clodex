@@ -194,6 +194,15 @@ func TestTranslateRequestThinkingTypeHonesty(t *testing.T) {
 		t.Fatalf("enabled+omitted should not warn type: %#v", omittedResult.Warnings)
 	}
 
+	updates := decodeRequest(t, `{
+		"model":"m","max_tokens":1,"messages":[{"role":"user","content":"x"}],
+		"thinking":{"type":"enabled","budget_tokens":1024,"display":"updates"}
+	}`)
+	updatesResult := translateOK(t, updates, normalSelection(), Options{})
+	if warningCount(updatesResult.Warnings, WarningThinkingDisplayUnsupported) != 1 {
+		t.Fatalf("updates display warnings = %#v, want thinking.display_unsupported", updatesResult.Warnings)
+	}
+
 	enabled := decodeRequest(t, `{
 		"model":"m","max_tokens":1,"messages":[{"role":"user","content":"x"}],
 		"thinking":{"type":"enabled","budget_tokens":2048}

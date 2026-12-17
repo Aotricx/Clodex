@@ -258,6 +258,9 @@ func TestDecodeRequestAcceptsThinkingConfigVariants(t *testing.T) {
 		{"enabled", `{"type":"enabled","budget_tokens":1024,"display":"omitted"}`, "enabled", "omitted", 1024},
 		{"disabled", `{"type":"disabled"}`, "disabled", "", 0},
 		{"adaptive", `{"type":"adaptive","display":"summarized"}`, "adaptive", "summarized", 0},
+		// Claude Code 2.1.350 sends this with beta thinking-display-updates-2026-08-18.
+		{"adaptive updates", `{"type":"adaptive","display":"updates"}`, "adaptive", "updates", 0},
+		{"future display", `{"type":"adaptive","display":"full"}`, "adaptive", "full", 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -305,7 +308,8 @@ func TestDecodeRequestValidatesRequiredFieldsAndUnionTypes(t *testing.T) {
 		{"thinking type valid", `{` + valid + `,"thinking":{"type":"future"}}`},
 		{"enabled thinking budget required", `{` + valid + `,"thinking":{"type":"enabled"}}`},
 		{"enabled thinking positive budget", `{` + valid + `,"thinking":{"type":"enabled","budget_tokens":0}}`},
-		{"thinking display valid", `{` + valid + `,"thinking":{"type":"adaptive","display":"full"}}`},
+		{"thinking display string", `{` + valid + `,"thinking":{"type":"adaptive","display":1}}`},
+		{"thinking display non-empty", `{` + valid + `,"thinking":{"type":"adaptive","display":""}}`},
 		{"temperature range", `{` + valid + `,"temperature":1.1}`},
 		{"top p range", `{` + valid + `,"top_p":-0.1}`},
 		{"metadata object", `{` + valid + `,"metadata":"x"}`},

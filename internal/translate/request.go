@@ -195,7 +195,9 @@ func (t *translator) mapped() {
 
 func (t *translator) accountThinking(thinking *anthropic.ThinkingConfig) {
 	typeUnsupported := thinking.Type == "disabled" || thinking.Type == "adaptive"
-	displayUnsupported := thinking.Display == "omitted"
+	// Codex streams reasoning summaries, so only "summarized" (or no
+	// preference) maps; "omitted", "updates" and future values warn.
+	displayUnsupported := thinking.Display != "" && thinking.Display != "summarized"
 	if typeUnsupported {
 		t.warn(WarningThinkingTypeUnsupported)
 	}

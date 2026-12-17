@@ -468,3 +468,31 @@ func BenchmarkMessagesStream(b *testing.B) {
 		})
 	}
 }
+
+// Claude Code 2.1.350 opens every interactive turn with this shape. A 400 here
+// makes it resend with optional betas off and show "Optional API features are
+// off after a refused request", so the request must be served, with a warning.
+func TestMessagesAcceptsClaudeCodeThinkingDisplayUpdates(t *testing.T) {
+	transport := &messageTransport{body: messageSuccessSSE("hi")}
+	service := testMessagesService(t, transport)
+	request := httptest.NewRequest(http.MethodPost, "/v1/messages?beta=true", strings.NewReader(`{
+		"model":"gpt-5.6-luna:low","max_tokens":32000,"stream":true,
+		"messages":[{"role":"user","content":"say hi"}],
+		"thinking":{"type":"adaptive","display":"updates"},
+		"output_config":{"effort":"high"},
+		"context_management":{"edits":[{"type":"clear_thinking_20251015","keep":"all"}]}
+	}`))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("anthropic-beta", "claude-code-20250219,context-management-2025-06-27,thinking-token-count-2026-05-13,effort-2025-11-24,thinking-display-updates-2026-08-18")
+	response := httptest.NewRecorder()
+	service.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "message_stop") {
+		t.Fatalf("status/body = %d/%s", response.Code, response.Body.String())
+	}
+	if transport.Attempts() != 1 {
+		t.Fatalf("attempts = %d, want 1", transport.Attempts())
+	}
+	if got := service.status.Snapshot().TranslationWarnings.ByKind["thinking.display_unsupported"]; got != 1 {
+		t.Fatalf("thinking.display_unsupported warnings = %d, want 1", got)
+	}
+}
