@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="368" viewBox="0 0 880 368" role="img" aria-label="Benchmarks, Rust edition vs Go edition">
+<title>Benchmarks, Rust edition vs Go edition</title>
+<rect width="880" height="368" rx="12" fill="#0d1117"/>
+<rect x="2" y="12" width="12" height="12" rx="3" fill="#338ced"/>
+<text x="20.0" y="23.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13" font-weight="400" fill="#9c9c9c" text-anchor="start">Rust edition</text>
+<rect x="122" y="12" width="12" height="12" rx="3" fill="#e76624"/>
+<text x="140.0" y="23.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13" font-weight="400" fill="#9c9c9c" text-anchor="start">Go edition</text>
+<text x="880.0" y="23.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="12" font-weight="400" fill="#9c9c9c" text-anchor="end">same requests, same fake upstream, release builds</text>
+<rect x="0.5" y="56.5" width="279" height="131" rx="10" fill="#161b22" stroke="rgba(255,255,255,0.10)"/>
+<text x="14.0" y="80.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13.5" font-weight="600" fill="#efefef" text-anchor="start">Release binary size</text>
+<text x="14.0" y="98.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="11.5" font-weight="400" fill="#9c9c9c" text-anchor="start">lower is better · MB</text>
+<text x="14.0" y="130.5" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="12.5" font-weight="400" fill="#9c9c9c" text-anchor="start">Rust</text>
+<path d="M54.0,116.0 h21.3 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-21.3 z" fill="#338ced"/>
+<text x="87.3" y="131.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13" font-weight="600" fill="#efefef" text-anchor="start">3.8</text>
+<text x="14.0" y="162.5" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="12.5" font-weight="400" fill="#9c9c9c" text-anchor="start">Go</text>
+<path d="M54.0,148.0 h144.0 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-144.0 z" fill="#e76624"/>
+<text x="210.0" y="163.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13" font-weight="600" fill="#efefef" text-anchor="start">22.2</text>
+<line x1="54" y1="112" x2="54" y2="172" stroke="#474747" stroke-width="1"/>
+<rect x="300.5" y="56.5" width="279" height="131" rx="10" fill="#161b22" stroke="rgba(255,255,255,0.10)"/>
+<text x="314.0" y="80.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13.5" font-weight="600" fill="#efefef" text-anchor="start">Peak memory, 30-min soak</text>
+<text x="314.0" y="98.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="11.5" font-weight="400" fill="#9c9c9c" text-anchor="start">lower is better · MiB</text>
+<text x="314.0" y="130.5" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="12.5" font-weight="400" fill="#9c9c9c" text-anchor="start">Rust</text>
+<path d="M354.0,116.0 h33.5 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-33.5 z" fill="#338ced"/>
+<text x="399.5" y="131.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13" font-weight="600" fill="#efefef" text-anchor="start">11.1</text>
+<text x="314.0" y="162.5" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="12.5" font-weight="400" fill="#9c9c9c" text-anchor="start">Go</text>
+<path d="M354.0,148.0 h144.0 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-144.0 z" fill="#e76624"/>
+<text x="510.0" y="163.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13" font-weight="600" fill="#efefef" text-anchor="start">43.8</text>
+<line x1="354" y1="112" x2="354" y2="172" stroke="#474747" stroke-width="1"/>
+<rect x="600.5" y="56.5" width="279" height="131" rx="10" fill="#161b22" stroke="rgba(255,255,255,0.10)"/>
+<text x="614.0" y="80.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13.5" font-weight="600" fill="#efefef" text-anchor="start">Warm startup</text>
+<text x="614.0" y="98.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="11.5" font-weight="400" fill="#9c9c9c" text-anchor="start">lower is better · ms</text>
+<text x="614.0" y="130.5" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="12.5" font-weight="400" fill="#9c9c9c" text-anchor="start">Rust</text>
+<path d="M654.0,116.0 h73.7 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-73.7 z" fill="#338ced"/>
+<text x="739.7" y="131.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13" font-weight="600" fill="#efefef" text-anchor="start">12.6</text>
+<text x="614.0" y="162.5" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="12.5" font-weight="400" fill="#9c9c9c" text-anchor="start">Go</text>
+<path d="M654.0,148.0 h144.0 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-144.0 z" fill="#e76624"/>
+<text x="810.0" y="163.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13" font-weight="600" fill="#efefef" text-anchor="start">24.0</text>
+<line x1="654" y1="112" x2="654" y2="172" stroke="#474747" stroke-width="1"/>
+<rect x="0.5" y="206.5" width="279" height="131" rx="10" fill="#161b22" stroke="rgba(255,255,255,0.10)"/>
+<text x="14.0" y="230.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13.5" font-weight="600" fill="#efefef" text-anchor="start">Added latency p50, 240 clients</text>
+<text x="14.0" y="248.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="11.5" font-weight="400" fill="#9c9c9c" text-anchor="start">lower is better · ms</text>
+<text x="14.0" y="280.5" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="12.5" font-weight="400" fill="#9c9c9c" text-anchor="start">Rust</text>
+<path d="M54.0,266.0 h144.0 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-144.0 z" fill="#338ced"/>
+<text x="210.0" y="281.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13" font-weight="600" fill="#efefef" text-anchor="start">31.7</text>
+<text x="14.0" y="312.5" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="12.5" font-weight="400" fill="#9c9c9c" text-anchor="start">Go</text>
+<path d="M54.0,298.0 h140.3 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-140.3 z" fill="#e76624"/>
+<text x="206.3" y="313.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13" font-weight="600" fill="#efefef" text-anchor="start">30.9</text>
+<line x1="54" y1="262" x2="54" y2="322" stroke="#474747" stroke-width="1"/>
+<rect x="300.5" y="206.5" width="279" height="131" rx="10" fill="#161b22" stroke="rgba(255,255,255,0.10)"/>
+<text x="314.0" y="230.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13.5" font-weight="600" fill="#efefef" text-anchor="start">Added latency p99, 240 clients</text>
+<text x="314.0" y="248.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="11.5" font-weight="400" fill="#9c9c9c" text-anchor="start">lower is better · ms</text>
+<text x="314.0" y="280.5" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="12.5" font-weight="400" fill="#9c9c9c" text-anchor="start">Rust</text>
+<path d="M354.0,266.0 h144.0 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-144.0 z" fill="#338ced"/>
+<text x="510.0" y="281.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13" font-weight="600" fill="#efefef" text-anchor="start">42.7</text>
+<text x="314.0" y="312.5" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="12.5" font-weight="400" fill="#9c9c9c" text-anchor="start">Go</text>
+<path d="M354.0,298.0 h136.4 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-136.4 z" fill="#e76624"/>
+<text x="502.4" y="313.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13" font-weight="600" fill="#efefef" text-anchor="start">40.5</text>
+<line x1="354" y1="262" x2="354" y2="322" stroke="#474747" stroke-width="1"/>
+<rect x="600.5" y="206.5" width="279" height="131" rx="10" fill="#161b22" stroke="rgba(255,255,255,0.10)"/>
+<text x="614.0" y="230.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13.5" font-weight="600" fill="#efefef" text-anchor="start">Throughput, 240 clients</text>
+<text x="614.0" y="248.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="11.5" font-weight="400" fill="#9c9c9c" text-anchor="start">higher is better · req/s</text>
+<text x="614.0" y="280.5" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="12.5" font-weight="400" fill="#9c9c9c" text-anchor="start">Rust</text>
+<path d="M654.0,266.0 h143.0 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-143.0 z" fill="#338ced"/>
+<text x="809.0" y="281.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13" font-weight="600" fill="#efefef" text-anchor="start">700</text>
+<text x="614.0" y="312.5" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="12.5" font-weight="400" fill="#9c9c9c" text-anchor="start">Go</text>
+<path d="M654.0,298.0 h144.0 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-144.0 z" fill="#e76624"/>
+<text x="810.0" y="313.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="13" font-weight="600" fill="#efefef" text-anchor="start">705</text>
+<line x1="654" y1="262" x2="654" y2="322" stroke="#474747" stroke-width="1"/>
+<text x="0.0" y="360.0" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' font-size="11" font-weight="400" fill="#9c9c9c" text-anchor="start">macOS arm64 · loopback · 300 ms fake upstream, latency = time added on top · method: Aotricx/Clodex-Rust, docs/BENCHMARKS.md</text>
+</svg>

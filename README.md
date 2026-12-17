@@ -24,6 +24,9 @@ Clodex lets you run OpenAI's GPT/Codex models inside **Claude Code** using your 
 
 It's a single static Go binary with no runtime dependencies, no OpenAI API keys, and no multi-provider router bolted on. Just one local proxy that translates cleanly between Claude Code and ChatGPT's Codex backend.
 
+> [!TIP]
+> **There's also a [Rust edition](https://github.com/Aotricx/Clodex-Rust).** Same behaviour, checked against this edition's outputs, in one std-only Rust binary with zero third-party crates: about 6× smaller, 4× lighter on memory and twice as fast to start, at the same throughput. [See the comparison](#go-vs-rust-edition).
+
 Anthropic-to-Codex translation, streaming, and failure handling were adapted from [raine/claude-code-proxy](https://github.com/raine/claude-code-proxy) (MIT, © Raine Virta).
 
 **Jump to:** [Let your AI set it up](#just-point-your-ai-agent-at-this) · [How it works](#how-it-works) · [Why Clodex](#why-clodex-instead-of-another-proxy) · [Performance](#performance) · [Before you use it](#before-you-use-it) · [Manual setup](#manual-setup) · [Commands](#commands) · [Models](#models) · [Configuration](#configuration) · [Endpoints](#endpoints) · [Troubleshooting](#troubleshooting) · [Limitations](#limitations) · [Security](#security)
@@ -106,6 +109,17 @@ Clodex is network-bound: the Codex backend's response time dominates every reque
 | **Cancellation** | 50 of 50 mid-stream client disconnects tore down the upstream request |
 | **Startup** | 24 ms from launch to listening |
 | **Binary** | one static 22 MB binary per platform, no runtime dependencies |
+
+### Go vs Rust edition
+
+The [Rust edition](https://github.com/Aotricx/Clodex-Rust) was measured side by side with this one: same requests, same fake upstream, release builds ([method and raw numbers](https://github.com/Aotricx/Clodex-Rust/blob/main/docs/BENCHMARKS.md)).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-dark.svg">
+  <img src="docs/assets/bench-light.svg" alt="Rust vs Go: binary 3.8 vs 22.2 MB; peak memory 11.1 vs 43.8 MiB; warm startup 12.6 vs 24.0 ms; added latency p50 31.7 vs 30.9 ms and p99 42.7 vs 40.5 ms at 240 clients; throughput 700 vs 705 req/s" width="880">
+</picture>
+
+Both editions speak the same protocol to Claude Code and Codex, read the same `~/.codex/auth.json`, and use the same port and settings, so you can switch between them freely.
 
 ## Before you use it
 
